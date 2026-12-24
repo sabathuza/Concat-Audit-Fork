@@ -676,3 +676,10 @@ Fork remediation: `3e3f9f57111ec4f1650f088e73ef03ae62bd89c1` rejects linked/non-
 Upstream `jub0t/Concat@v0.2.14` `src/crates/concat/src/prefs.rs` blob `0f534b2ac13d28a53838d5e855b86c262325c808` and fork pre-patch blob `2656e05ac2ac885431d8a2b41f1de7d31c7fb816` contain the same issue. `save_reading()` wrote a predictable PID-based `.part` file through `write_private()`, whose `create(true).truncate(true)` followed symlinks/hard links; the config directory was not validated. `load_reading()` followed a symlinked settings file.
 
 Fork commits: `3ee03464b456052e7c96fd9c2f1249d854741411` adds directory/file checks and exclusive staging creation; `b5d608fdc71d97139435e3feeadc8f926d5fa1d8` adds Unix regression tests for staging, config-root, and settings-file symlinks. Latest `prefs.rs` blob `c252e79ee54dee3c51cb95800c681675a50298d4`. Source/test definitions only; not executed. Parent config path and concurrent replacement remain limitations.
+
+
+## 51. FONT-CACHE-SYMLINK-001 — preset font installation
+
+Upstream `jub0t/Concat@v0.2.14` `src/crates/concat/src/presets.rs` blob `7eb668cfb7eb07de5bfc482e5e211cae97b4e150` and fork pre-patch blob `cfaef2a82f2a7e340c1e390ca2e859be473b6a22` contain the same issue. `install_font_file()` used `is_file()` on the destination and then `std::fs::copy`; a dangling symlink made the check false and redirected the copy to its target. The fonts directory and font/preset entries were also read without rejecting symlinks.
+
+Fork commits: `a80f4fc189377056e2343a779814f4c14c8c8c2f` validates directory/file entries and uses exclusive destination creation; `a903a71f223d4a036ee0d3edebdb7cea35f56e2d` adds Unix tests for linked font directory and dangling destination. Latest `presets.rs` blob `816463023b9cc59ea93100b9e047f41eaa4ccbe8`. Source/test definitions only; not executed. Parent config path and concurrent replacement remain limitations.

@@ -19,6 +19,7 @@
 //! package the document no longer uses.
 
 use std::collections::{BTreeSet, HashMap};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -50,6 +51,19 @@ static WRITTEN: Mutex<Option<HashMap<PathBuf, (PathBuf, String)>>> = Mutex::new(
 pub fn carry(root: &Path, used: &BTreeSet<&str>, catalogue: &Catalogue) -> Carried {
     let kept = folder(root);
     let mut carried = Carried::default();
+    // A project can be copied from elsewhere, so never follow an effects/
+    // symlink into another directory while carrying or pruning packages.
+    match real_directory(&kept) {
+        Ok(true) | Err(ref error) if error.kind() == io::ErrorKind::NotFound => {}
+        Ok(false) => {
+            log::warn!("project: refusing to carry effects through non-directory {}", kept.display());
+            return carried;
+        }
+        Err(error) => {
+            log::warn!("project: could not inspect effects folder {}: {error}", kept.display());
+            return carried;
+        }
+    }
     let mut keep: BTreeSet<String> = BTreeSet::new();
     for id in used {
         let Some(package) = catalogue.get(id) else {
@@ -73,11 +87,11 @@ pub fn carry(root: &Path, used: &BTreeSet<&str>, catalogue: &Catalogue) -> Carri
             .ok()
             .and_then(|written| written.as_ref()?.get(&target).cloned())
             .is_some_and(|(from, then)| from == source && then == stamp)
-            && target.is_dir();
+            && real_directory(&target).unwrap_or(false);
         if unchanged {
             continue;
         }
-        let same = target.is_dir()
+        let same = real_directory(&target).unwrap_or(false)
             && crate::packs::fingerprint(source).is_some()
             && crate::packs::fingerprint(source) == crate::packs::fingerprint(&target);
         if !same {
@@ -95,7 +109,9 @@ pub fn carry(root: &Path, used: &BTreeSet<&str>, catalogue: &Catalogue) -> Carri
                 .insert(target, (source.to_path_buf(), stamp));
         }
     }
-    if let Ok(folders) = concat_effects::package_folders(&kept) {
+    if real_directory(&kept).unwrap_or(false)
+        && let Ok(folders) = concat_effects::package_folders(&kept)
+    {
         for gone in folders {
             let Some(name) = gone.file_name().and_then(|name| name.to_str()) else {
                 continue;
@@ -127,20 +143,59 @@ pub fn carry(root: &Path, used: &BTreeSet<&str>, catalogue: &Catalogue) -> Carri
 /// beside it first and swapped in whole, so a copy cut short never stands
 /// as the package.
 fn copy_package(source: &Path, kept: &Path, name: &str) -> std::io::Result<()> {
+    match real_directory(kept) {
+        Ok(true) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => std::fs::create_dir(kept)?,
+        Ok(false) => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "project effects path is not a real directory",
+            ));
+        }
+        Err(error) => return Err(error),
+    }
+
     let staging = kept.join(format!(".{name}.writing"));
     let _ = std::fs::remove_dir_all(&staging);
-    std::fs::create_dir_all(&staging)?;
+    std::fs::create_dir(&staging)?;
     for entry in std::fs::read_dir(source)? {
-        let path = entry?.path();
-        if path.is_file()
-            && let Some(file) = path.file_name()
-        {
-            std::fs::copy(&path, staging.join(file))?;
+        let entry = entry?;
+        if entry.file_type()?.is_file() {
+            let path = entry.path();
+            let destination = staging.join(entry.file_name());
+            let mut input = std::fs::File::open(&path)?;
+            let mut output = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&destination)?;
+            if let Err(error) = io::copy(&mut input, &mut output).and_then(|_| output.flush()) {
+                drop(output);
+                let _ = std::fs::remove_file(&destination);
+                return Err(error);
+            }
         }
     }
     let target = kept.join(name);
     let _ = std::fs::remove_dir_all(&target);
     std::fs::rename(&staging, &target)
+}
+
+/// True only for an ordinary directory entry, never a symlink or reparse
+/// point. The caller may write or recursively inspect children only then.
+fn real_directory(path: &Path) -> io::Result<bool> {
+    let metadata = std::fs::symlink_metadata(path)?;
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Ok(false);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// The names, sizes and times of the files of the package in `folder`:
@@ -193,6 +248,47 @@ mod tests {
         )
         .expect("shader");
         folder
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_effects_folder_is_never_written_through_or_pruned() {
+        use std::os::unix::fs::symlink;
+
+        let home = tempfile::tempdir().expect("home");
+        let own = home.path().join("own");
+        let library = home.path().join("library");
+        let project = home.path().join("project");
+        let outside = home.path().join("outside");
+        for dir in [&own, &library, &project, &outside] {
+            std::fs::create_dir_all(dir).expect("folder");
+        }
+        package(&library, "concat.from-the-library", 3);
+        package(&outside, "concat.outside-package", 1);
+        let pass = &mut |_: &concat_effects::Package| Ok(());
+        let (catalogue, refused) = Catalogue::assemble(
+            &concat_effects::Sources {
+                own: &own,
+                library: &library,
+                carried: None,
+                recalled: &[],
+            },
+            pass,
+        );
+        assert!(refused.all().next().is_none());
+        let effects = folder(&project);
+        symlink(&outside, &effects).expect("effects symlink");
+        let used: BTreeSet<&str> = ["concat.from-the-library"].into_iter().collect();
+
+        assert_eq!(carry(&project, &used, &catalogue), Carried::default());
+        assert!(outside.join("concat.outside-package/effect.toml").is_file());
+        assert!(!outside.join("concat.from-the-library").exists());
+        assert!(
+            std::fs::symlink_metadata(&effects)
+                .expect("symlink remains")
+                .file_type()
+                .is_symlink()
+        );
     }
 
     /// The library's packages a project uses are kept in it, a built-in's

@@ -1151,3 +1151,14 @@ Fork/main now uses `projects::copy_whole()`: it streams the source into a unique
 ### MCP ProjectOpen canonical-path adoption
 
 The API now checks the caller-supplied path (so parent components remain refused), resolves it to its canonical filesystem path, checks that canonical path against configured write roots again, and uses only the canonical path for the session key, project metadata read, lock, and session. This prevents a stable in-root symlink alias from remaining as the path used by later write operations and ensures multiple aliases map to one session key. Added a Unix regression test opening an allowed project through an in-root symlink alias and asserting the canonical key/lock is used. Commits: 0baa7619aa33783241b5f25ec9299e3b32a0f43a (implementation), 40ecb1923dd12189f43a546ffdcd9627cb6ef531 (test). This reduces the static symlink-alias exposure but does not prove the concurrent path-component TOCTOU hypothesis resolved; a hostile local actor racing directory replacement remains untested.
+
+### Template instantiation symlink write outside project root (upstream v0.2.14 + fork/main)
+
+A further write sink was found in template creation. `ProjectInstantiate` checked only the selected location, then `projects::create()` accepted a pre-existing non-project destination folder. `templates::copy_assets()` used `create_dir_all(root/assets)` and `std::fs::copy()`; if that pre-existing folder contained `assets` as a symlink to an outside directory, copying a bundled asset followed the destination symlink and overwrote the matching outside file.
+
+Fork/main remediation:
+- `projects::create()` now refuses any pre-existing destination entry, not only an existing Concat project, and uses `create_dir()` for the project root after ensuring the parent exists.
+- `templates::copy_assets()` creates the assets directory with `create_dir()` and creates each destination file with `create_new`, never opening an existing symlink destination.
+- API project create and template instantiate canonicalize and re-check the selected location before writing/adopting.
+
+Regression tests cover a pre-existing project folder with an assets symlink, a symlinked template-assets destination, and create through an in-root symlink alias. Commits: 042fd532701eff100bb50c15ccffff939e517063 (project root), 6cbea74f6c6dee57ee8102dc6945d4e6075e788e (asset copy), 38171178966fba7ed80a9a176525355f4f4b2ee5 and d183a99877ef71af0f4fb0575114f3402e3141c6 (tests), 9a8cd969982c135a265484807e82667feddaa145 (API canonical locations), 5755aca244a752cbe3d4060d9e3a3acc72b2489d (API test). No Rust tests/build have been run. Exact upstream v0.2.14 source remains affected.

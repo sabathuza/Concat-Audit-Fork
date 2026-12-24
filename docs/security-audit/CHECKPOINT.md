@@ -1312,3 +1312,10 @@ After documentation updates, `updates.rs` received formatting-only commit `39610
 - **Validation:** exact upstream v0.2.14 `dirs.rs` fetched and confirmed. Fork patch and test presence verified by source fetch. Test/build/runtime reproduction not run. Concurrent replacement and parent-root trust remain limitations.
 - **Other current-session findings:** `PROJECT-CACHE-SYMLINK-001` patched in `7a2cd7a878bfa8e377f69ce3dff897bb54e09f91`; template and pack symlink findings are also recorded and patched at source level.
 - **Status:** audit in progress `K:M-N-O-Q-Z`.
+### Post-patch verification — Clear Cache and legacy migration (2026-12-24 16:12 WIB)
+
+- Re-fetched fork `projects.rs` blob `8c1a0d90a7dcbfee1b5658cde276211dc0dba30c`; confirmed the cache-root `symlink_metadata`/Windows reparse guard and Unix regression test are present.
+- Re-fetched fork `dirs.rs` blob `17a852d50cf480f1550827089da3d591a590a0ce`; confirmed `is_real_directory()` and the Unix migration regression test are present.
+- Re-fetched findings register/review; both `PROJECT-CACHE-SYMLINK-001` and `DATA-MIGRATION-SYMLINK-001` are recorded. Exact upstream v0.2.14 source blobs were independently fetched and checked: projects.rs `5c8776fee33893a9206959943b00dc7eca7fd343`; dirs.rs `17ab10fba7e1924c51ab014f7edca0840a4c2eb0`.
+- GitHub Actions push-run queries returned zero runs for source commits `7a2cd7a878bfa8e377f69ce3dff897bb54e09f91` and `e5cbbc6938fb9db0cc7cf09b879d23fa0de5352c`. No test/build/runtime result is available.
+- Audit remains in progress `K:M-N-O-Q-Z`; continue review of all filesystem roots and callsites.

@@ -82,6 +82,7 @@ impl RunFile {
     pub(crate) fn create(folder: &Path, at: (i64, u32), limits: Limits) -> Result<Self, String> {
         std::fs::create_dir_all(folder)
             .map_err(|error| format!("could not create {}: {error}", folder.display()))?;
+        ensure_log_directory(folder)?;
         prune(folder);
         let stamp = crate::clock::for_file(at);
         // Two runs opened in one second - a window and a second one beside
@@ -95,7 +96,8 @@ impl RunFile {
             let path = folder.join(name);
             match std::fs::OpenOptions::new()
                 .create_new(true)
-                .append(true)
+                .read(true)
+                .write(true)
                 .open(&path)
             {
                 Ok(file) => {
@@ -143,10 +145,9 @@ impl RunFile {
     fn drop_the_middle(&mut self) {
         let Limits { head, tail, .. } = self.limits;
         let outcome = (|| -> std::io::Result<u64> {
-            let mut whole = std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(&self.path)?;
+            // Clone the already-open handle instead of reopening the
+            // pathname, which could have been replaced with a symlink.
+            let mut whole = self.file.try_clone()?;
             let length = whole.metadata()?.len();
             if length <= head + tail {
                 return Ok(length);
@@ -188,6 +189,41 @@ impl RunFile {
     }
 }
 
+/// Whether the log directory's final component is a real directory.
+fn is_real_log_directory(folder: &Path) -> bool {
+    let Ok(metadata) = std::fs::symlink_metadata(folder) else {
+        return false;
+    };
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes() & 0x400 != 0 {
+            return false;
+        }
+    }
+    true
+}
+
+/// Creates and validates the final log directory component.
+fn ensure_log_directory(folder: &Path) -> Result<(), String> {
+    if is_real_log_directory(folder) {
+        Ok(())
+    } else {
+        Err(format!("refusing linked or non-directory log folder {}", folder.display()))
+    }
+}
+
+/// A regular log file, never a symlink or other special entry.
+fn is_regular_log_file(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    metadata.is_file() && !metadata.file_type().is_symlink()
+}
+
 /// Deletes all but the newest [`KEEP`] runs, less the one about to open.
 ///
 /// By name, which for this name is by time: nothing depends on a file system
@@ -207,6 +243,9 @@ fn prune(folder: &Path) {
 
 /// Every run's file in the folder, in no order.
 fn runs(folder: &Path) -> Vec<PathBuf> {
+    if !is_real_log_directory(folder) {
+        return Vec::new();
+    }
     let Ok(entries) = std::fs::read_dir(folder) else {
         return Vec::new();
     };
@@ -217,6 +256,7 @@ fn runs(folder: &Path) -> Vec<PathBuf> {
             path.file_name()
                 .and_then(|name| name.to_str())
                 .is_some_and(|name| name.starts_with("concat-") && name.ends_with(".log"))
+                && is_regular_log_file(path)
         })
         .collect()
 }

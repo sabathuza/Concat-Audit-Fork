@@ -837,6 +837,37 @@ mod tests {
         assert!(change.changes.is_none() && !change.can_undo);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn opening_a_project_does_not_follow_the_opened_snapshot_symlink() {
+        use std::os::unix::fs::symlink;
+
+        let scratch = tempfile::tempdir().expect("project folder");
+        let outside = tempfile::tempdir().expect("outside folder");
+        let info = made(scratch.path());
+        let mut first = Session::open_info(&info).expect("opens fresh project");
+        first.save(None).expect("writes document");
+
+        let victim = outside.path().join("important.txt");
+        std::fs::write(&victim, b"outside data must survive").expect("victim");
+        let snapshot = opened_copy_path(Path::new(&info.path));
+        symlink(&victim, &snapshot).expect("plant opened-copy symlink");
+
+        let reopened = Session::open_info(&info).expect("reopens project");
+        assert!(!reopened.document().timelines.is_empty());
+        assert_eq!(
+            std::fs::read(&victim).expect("victim remains"),
+            b"outside data must survive"
+        );
+        assert!(
+            !std::fs::symlink_metadata(&snapshot)
+                .expect("snapshot")
+                .file_type()
+                .is_symlink(),
+            "the project-local snapshot entry is replaced, not followed"
+        );
+    }
+
     #[test]
     fn a_damaged_document_is_refused_rather_than_replaced() {
         let scratch = tempfile::tempdir().expect("scratch");

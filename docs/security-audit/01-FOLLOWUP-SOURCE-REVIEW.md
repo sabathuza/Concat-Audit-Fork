@@ -249,3 +249,17 @@ Limitations:
 - Tests were not run; GitHub reported no push workflow runs and no combined status checks for the test commit during this pass.
 - This is not a runtime Android reproduction. It is a source fix plus unexecuted unit tests.
 - If the copy succeeds but the subsequent API import/replace operation fails, the complete copied file may still remain unreferenced. Reference-aware cleanup is needed before addressing that lifecycle separately; do not delete media by filename or age.
+
+## 15. MCP write-root enforcement patch and regression coverage (current fork/main)
+
+A focused patch is committed:
+
+- Api::open() calls writable(path) before the existing-session check and before projects::open()/adopt(), so the API refuses an outside-root project before it can create a session or acquire the project lock.
+- Api::save() calls writable(path) immediately before Session::save(). ProjectClose(save=true) delegates to save(), so it receives the same check.
+- The restrict_writes_to() API documentation was updated: opening a project is not a read-only operation because it creates a writable session and acquires a project lock; read-only media probes remain unrestricted.
+
+Tests cover outside-root ProjectOpen, ProjectSave and ProjectClose(save=true), valid in-root create/edit/save/close, and a Unix symlink located inside the allowed root but targeting a project outside it. The test path was corrected to derive the project folder from the create location/name because EditorView intentionally does not expose a path field.
+
+Commits: 59a91954c47412f2610514e7ec6e4228136a8a34 (guard), cc3cb799a6387b2682e8a1d4a376b98a7a60de98 (tests), e916227c84b451d0c7a7f33f3451445efae21774 (test correction).
+
+**Limitations:** no Rust compilation or tests were run. This patch is not yet validated. Verify the configured roots are passed correctly by MCP/server startup, inspect every other project-file write path, and run the full concat-api test suite before closing MCP-WRITE-ROOTS-001.

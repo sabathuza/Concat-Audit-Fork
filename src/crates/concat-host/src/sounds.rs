@@ -198,15 +198,26 @@ impl Library {
         }
         let sound = self.sounds.remove(at);
         let path = self.path_of(&sound);
-        if !is_regular_file(&path) {
-            self.sounds.insert(at, sound);
-            return Err(format!("refusing non-file sound {}", path.display()));
-        }
-        if let Err(error) = std::fs::remove_file(&path)
-            && error.kind() != std::io::ErrorKind::NotFound
-        {
-            self.sounds.insert(at, sound);
-            return Err(format!("could not delete {}: {error}", path.display()));
+        match std::fs::symlink_metadata(&path) {
+            Ok(_) if is_regular_file(&path) => {
+                if let Err(error) = std::fs::remove_file(&path) {
+                    self.sounds.insert(at, sound);
+                    return Err(format!("could not delete {}: {error}", path.display()));
+                }
+            }
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                self.sounds.insert(at, sound);
+                return Err(format!("refusing linked sound {}", path.display()));
+            }
+            Ok(_) => {
+                self.sounds.insert(at, sound);
+                return Err(format!("refusing non-file sound {}", path.display()));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                self.sounds.insert(at, sound);
+                return Err(format!("could not inspect {}: {error}", path.display()));
+            }
         }
         self.save()
     }
@@ -259,6 +270,7 @@ pub fn prepare(dir: &Path, source: &Path) -> Result<Sound, String> {
         .unwrap_or_default();
     let file = free_name(dir, &stem, &extension);
     let target = dir.join(&file);
+    let mut created_target = false;
     let copied = (|| {
         use std::io::Write;
         let mut input = std::fs::File::open(source)
@@ -268,12 +280,15 @@ pub fn prepare(dir: &Path, source: &Path) -> Result<Sound, String> {
             .create_new(true)
             .open(&target)
             .map_err(|error| format!("could not reserve {}: {error}", target.display()))?;
+        created_target = true;
         std::io::copy(&mut input, &mut output)
             .and_then(|_| output.flush())
             .map_err(|error| format!("could not copy {}: {error}", source.display()))
     })();
     if let Err(error) = copied {
-        let _ = std::fs::remove_file(&target);
+        if created_target {
+            let _ = std::fs::remove_file(&target);
+        }
         return Err(error);
     }
     let duration = summary.duration.unwrap_or(0.0);

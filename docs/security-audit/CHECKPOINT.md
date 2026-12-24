@@ -2093,3 +2093,18 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 ### Evidence and confidence
 - Confirmed: direct FFmpeg input call with no visible per-call protocol restrictions; pinned Windows FFmpeg archive identity/hash; generic FFmpeg default protocol behavior documented upstream.
 - Not confirmed: exact protocol set in the pinned BtbN archive; whether a specific playlist format is accepted by this exact build; whether probe initiates a network request; whether a request can reach sensitive services or disclose data.
+
+
+## Release-tag cross-check — FFmpeg probe boundary (2026-12-24 WIB)
+
+- Retrieved the exact upstream release-tag files directly from `jub0t/Concat@v0.2.14`, rather than assuming the fork's current `main` matches the installed release:
+  - `src/crates/concat-media/src/probe.rs`: `probe()` invokes `ffmpeg::format::input(&drawn)` after SVG preprocessing. No per-input FFmpeg options, protocol allowlist, format allowlist, interrupt callback, or explicit probe deadline is configured at this call site.
+  - `src/crates/concat-media/Cargo.toml`: `ffmpeg-the-third` enables `format` and other media features; it does not configure protocol restrictions.
+  - `src/crates/concat/src/panes/media_bin.rs`: desktop import worker maps over every selected/dropped path and calls `media::probe()`; no per-batch count/byte/deadline cap is present in this handler.
+  - `.github/workflows/build-app.yml`: Windows build downloads the BtbN FFmpeg shared archive through `scripts/ci/fetch.sh`, unpacks it, and sets `FFMPEG_DIR`; the exact external archive configure flags are not recorded in Concat's workflow.
+  - `src/scripts/ffmpeg-mobile.sh` and `.github/workflows/mobile.yml`: Android FFmpeg is built from source. The build configuration does not add `--disable-network`, `--disable-protocols`, or a protocol allowlist.
+- This cross-check confirms that the direct FFmpeg probe call and lack of app-level per-input restrictions are present in the **exact v0.2.14 release source**, not merely the current fork branch.
+- Windows: the exact BtbN archive's compiled protocol set is still not proven from Concat's lockfile/workflow. Keep `MEDIA-FFMPEG-REMOTE-RESOURCE-001` as a **user-mediated network-access candidate**, not a confirmed SSRF or data leak, until a benign Windows loopback-listener test or inspection of the exact shipped DLL build configuration confirms behavior.
+- Android: the app's FFmpeg build does not explicitly disable network support, but the normal Android import pickers constrain selected MIME categories (visual media and audio). A normal UI path for importing a playlist that triggers nested network access has not been established. Keep Android reachability **unverified**, not confirmed.
+- The direct probe path also lacks an explicit wrapper-level time/resource bound in the reviewed call. This supports the existing import/probe resource-exhaustion hardening recommendation; it does not prove a hang or crash.
+- Validation limits: no Android or Windows runtime test, no listener observation, no private-network test, no FFmpeg binary configuration extraction, no build, and no patch were performed.

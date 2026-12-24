@@ -1124,8 +1124,8 @@ fn bounded(
                 continuing,
                 break_if,
             } => {
-                let break_if_can_exit = break_if.is_some_and(|condition| {
-                    bool_constant(module, expressions, condition) != Some(false)
+                let break_if_can_exit = break_if.as_ref().is_some_and(|condition| {
+                    bool_constant(module, expressions, *condition) != Some(false)
                 });
                 if !break_if_can_exit && !breaks(module, expressions, body) {
                     return Err(

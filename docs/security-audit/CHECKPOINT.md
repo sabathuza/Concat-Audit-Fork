@@ -1335,3 +1335,11 @@ A further sink in the same cache root was found during the post-patch grep: `pos
 ### MEDIA-CACHE-SYMLINK-001 regression coverage extension (2026-12-24 17:29 WIB)
 
 Commit `80175029772452531ae6de4f2f4ed802659218df` extends `artwork_cache_refuses_a_symlinked_cache_directory` to assert `poster_frame()` also refuses the planted cache symlink before attempting poster extraction. Current `media.rs` blob: `dc13383d8fb26692e66e59eac9cd0509e75034e5`. Re-fetched source confirms the assertion and guarded poster destination; push workflow query returned zero runs. This remains source-level test coverage only; it has not been executed.
+
+### Voice library symlink audit batch (2026-12-24 17:42 WIB)
+
+- **New confirmed finding in upstream v0.2.14 and fork:** `VOICE-LIBRARY-SYMLINK-001`. Upstream exact tag blob `039d4b3099528acd99e44ec59c03498c6e8b0d6d` is identical to the fork's pre-patch `voices.rs` blob. A symlinked `<data>/voices` root redirected voice save writes outside the intended library; listing followed that root, and deleting a listed voice recursively removed the external child folder. Local write access to the app data directory and a voice operation are required; not remote unauthenticated.
+- **Fork remediation:** `4fe058ffca6f12c313980692fa9a178ac47571a0` validates the voice root and child directories, including Windows reparse points, and reserves staging exclusively with `create_dir()`. Regression coverage was added/refined in `a18df79e21b0c08002b6f33331ffb6199150ac4a` and `87e5242fda848fce8248e79df29423cd316c1921`; a time-sensitive test was removed in `55ace087718fbfe7c2287c4b6f0e05b4912bf38b`. Current `voices.rs` blob: `84b19896a7fee323788d5e48b81d375d59f42592`.
+- **Validation:** source and test definitions re-fetched; push workflow queries returned zero runs for patch/test commits checked. No Rust test, format, build or runtime reproduction executed.
+- **Limitations / next:** final-component path validation only; parent data-directory symlink and concurrent replacement remain open. Continue with the user's audio library (`sounds.rs`), downloaded sound cache, and other library write/delete roots.
+- **Status:** audit in progress `K:M-N-O-Q-Z`; checkpoint time 2026-12-24 17:42 WIB.

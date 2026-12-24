@@ -657,6 +657,30 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn downloaded_sound_cache_refuses_symlinked_root_and_manifest() {
+        use std::os::unix::fs::symlink;
+        let base = scratch("download-cache-link");
+        let dirs = AppDirs::under(&base);
+        let outside = base.join("outside");
+        std::fs::create_dir(&outside).expect("outside");
+        let manifest_bytes = br#"{"version":1,"sounds":[]}"#;
+        std::fs::write(outside.join("manifest.json"), manifest_bytes).expect("manifest");
+        let cache = cache_dir(&dirs);
+        symlink(&outside, &cache).expect("cache symlink");
+        assert!(cached_catalogue(&dirs).is_none());
+        assert!(ensure_sound_cache_directory(&cache).is_err());
+        std::fs::remove_file(&cache).expect("remove cache link");
+        std::fs::create_dir(&cache).expect("real cache");
+        let victim = outside.join("victim.json");
+        std::fs::write(&victim, manifest_bytes).expect("victim");
+        symlink(&victim, cache.join("manifest.json")).expect("manifest symlink");
+        assert!(cached_catalogue(&dirs).is_none());
+        assert_eq!(std::fs::read(&victim).expect("victim remains"), manifest_bytes);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn only_sound_files_are_taken() {
         assert!(is_sound(Path::new("/a/Rain.WAV")));

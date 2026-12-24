@@ -401,9 +401,24 @@ pub fn instantiate(
 }
 
 fn copy_assets(from: &Path, to: &Path) -> Result<(), String> {
-    let Ok(entries) = std::fs::read_dir(from) else {
-        return Ok(()); // a template with no bundled assets
+    let metadata = match std::fs::symlink_metadata(from) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(format!("could not inspect {}: {error}", from.display())),
     };
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Ok(()); // absent or symlinked assets are not imported
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Ok(());
+        }
+    }
+    let entries = std::fs::read_dir(from)
+        .map_err(|error| format!("could not list {}: {error}", from.display()))?;
     // The project root is new, so its assets directory must be new too.
     // Refuse a pre-existing symlink instead of copying through it.
     std::fs::create_dir(to)
@@ -534,6 +549,24 @@ mod tests {
                 .file_type()
                 .is_symlink()
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn copying_assets_skips_a_symlinked_source_directory() {
+        use std::os::unix::fs::symlink;
+
+        let scratch = tempfile::tempdir().expect("scratch");
+        let outside = scratch.path().join("outside");
+        let source = scratch.path().join("source-assets");
+        let destination = scratch.path().join("project-assets");
+        std::fs::create_dir_all(&outside).expect("outside");
+        std::fs::write(outside.join("secret.bin"), b"outside bytes").expect("secret");
+        symlink(&outside, &source).expect("source directory symlink");
+
+        copy_assets(&source, &destination).expect("symlinked source is ignored");
+        assert!(!destination.exists());
+        assert_eq!(std::fs::read(outside.join("secret.bin")).expect("secret remains"), b"outside bytes");
     }
 
     #[cfg(unix)]

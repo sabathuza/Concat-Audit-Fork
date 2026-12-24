@@ -837,3 +837,21 @@ Detailed analysis: `docs/security-audit/01-FOLLOWUP-SOURCE-REVIEW.md` (updated i
 **Recommended remediation:** decide whether `roots` is a security boundary. If yes, check canonical project paths on open and re-check immediately before every disk mutation, including save and close-with-save. If external project reads are intentionally supported, introduce separate read and write roots and require the project to be inside a write root before saving or creating a lock. Add regression tests for outside-root open/save/close-save, symlinked paths, and valid in-root workflows. Do not rely only on a check at open time; re-check at the write boundary.
 
 Detailed source analysis and exact line context are appended to `docs/security-audit/01-FOLLOWUP-SOURCE-REVIEW.md`. No code fix or runtime proof-of-concept was produced.
+
+### Regression-test follow-up (2026-12-24)
+
+Two focused regression-test additions were committed to current fork/main:
+
+- src/crates/concat-api/src/project_close_tests.rs: tests that ProjectOpen outside configured write roots is refused without retaining a project claim, and that ProjectSave plus ProjectClose(save=true) re-check roots even when the project was opened before roots were tightened.
+- src/crates/concat-effects/src/shader.rs: tests that a statically unreachable conditional break, break if false, and a switch-local break do not count as an exit from the enclosing loop.
+
+Commits:
+- API tests: d9b89e394060a505426817a17af34ee98b3256aa
+- Shader tests: dcaf71f6d8dfcd9c5e54c5864d9b2a1c31c5131f
+
+**Execution status:** tests have been added but were not run in this environment. The API tests are expected to expose the existing root-bypass behavior; the shader tests are expected to expose the syntactic-break validator weakness. They are regression tests, not fixes. No production code was changed. Do not mark either issue resolved until tests are executed against a patch and the full relevant test suite passes.
+
+Next:
+1. Run cargo test -p concat-api --lib and cargo test -p concat-effects shader::tests::unreachable_and_switch_local_breaks_do_not_bound_a_loop in a configured Rust build environment; record exact outcomes.
+2. Fix MCP path policy at open and disk-write boundaries, then add in-root, symlink, and lock-file regression coverage.
+3. Replace shader's syntactic break scan with conservative, correct loop-exit validation; account for Naga break scope in switch statements and actual reachability.

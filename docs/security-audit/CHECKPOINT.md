@@ -1079,3 +1079,4 @@ This narrows one static-constant bypass but does not resolve SHADER-LOOP-001. Ru
 ### CLA action pagination guard (current fork/main)
 
 A CI governance issue was also hardened. The pinned contributor-assistant action reads only the first 100 commit edges although it requests pageInfo. The fork's terms.yml now queries the pull request's total commit count before invoking that action and fails closed if the count cannot be obtained or exceeds 100. This is a conservative guard, not full pagination; larger PRs must be reduced or manually reviewed. Commits: 4e9d52cecac4b2178d6bcc1c473cbca3f11376b2 and 3747607aff5415e7512357e1429a354f61d4f40b. No workflow execution verified the guard.
+A follow-up shader regression case was added for `break if 1 == 2` in the loop continuing block, so the new constant evaluator is exercised through both ordinary `if` and `break_if` exit checks. Commit: 1db1604e87c6a9d9d86720bba8fb2c33ebf4e374. Still unrun.

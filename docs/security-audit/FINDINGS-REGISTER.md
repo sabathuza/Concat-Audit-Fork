@@ -218,3 +218,12 @@ TITLE-CACHE follow-up: the initial regression test was corrected so it directly 
 
 
 Source formatting follow-up (no semantic change): latest `titles.rs` blob `0d9c7431e2e9ee905ef2b6d35b1333f867e80b46` (commit `03f2244bbfb767b6f7ca31bade0900fa9d889fb6`); latest `templates.rs` blob `d9e96c9d37fb8fbf11699f26b8c6926bdc07b967` (commit `ef9c26588c60ccc3862b7e12c507c67cf16926cd`). No tests or formatter were run.
+
+## CARD-CACHE-SYMLINK-001 — card cache symlink write redirection
+
+- **Status:** confirmed source-level finding in upstream v0.2.14 and fork before remediation; source remediation and regression tests committed, not executed.
+- **Upstream evidence:** `jub0t/Concat@v0.2.14`, `src/crates/concat-host/src/cards.rs`, blob `f63edf6a426c97a454e12eb7629f6ebe6b9234b9`. The vulnerable implementation is materially the same as fork pre-patch blob `5650a6927796a0eaafa10ec2afcef3e5fd45272b`.
+- **Cause:** cards are stored under the app data `cards` folder. `write_card()` used predictable `<card>.jpg.part` with `std::fs::write`, which follows a planted symlink and truncates its target before rename. `still_in()` similarly wrote predictable `still.jpg` with `std::fs::write`; it read that path before validating its file type. Neither path rejected a symlinked cache root. `prune()` traversed the root without validating it, and `Card::is_drawn()` followed symlinked card files.
+- **Impact / preconditions:** a local actor able to modify the app's data cache and trigger card rendering or initialization could redirect a write to an arbitrary file writable by the app. A linked cache root could also redirect card-cache reads and maintenance. This is not remote unauthenticated.
+- **Fork remediation:** commit `24f74852e06d77e2e5fc965cf9cf1cee385f879a` adds final-component cache-directory and regular-file checks, makes prune fail closed on a linked root, makes `Card::is_drawn()` reject symlinks, and routes card/still writes through `projects::write_bytes_whole()` (exclusive temporary + rename). Commit `56099268d934d639d6a87692294e2ad2f911dbea` adds Unix regression tests for a symlinked cache root, a symlinked `still.jpg`, and a planted `.jpg.part` symlink. Latest `cards.rs` blob: `89c234ac1d2e21571310857f42efc24ca3d009da`.
+- **Limitations:** checks validate only the final cache-directory component; parent-component symlinks and concurrent path replacement are not descriptor-confined. Tests/build/format/runtime have not been run.

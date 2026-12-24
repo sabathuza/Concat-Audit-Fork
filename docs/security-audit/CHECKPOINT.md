@@ -1721,3 +1721,49 @@ REVERSE follow-up: `5405a2f9ad76c8d71a4c361ed6b5f8491529e8be` reserves mux outpu
 - App-private `filesDir/media` stores user-selected source media, and the app also stores project/config/model data under app-controlled directories. With default backup behavior, some private app data may be eligible for Android Auto Backup / device transfer unless excluded by final manifest rules. Exact inclusion depends on backup mode, Android version, OEM behavior, and final merged manifest.
 - Classification: **PRIVACY / DATA-RETENTION POLICY QUESTION**, not a confirmed data disclosure. Backup can be a legitimate user expectation, but the app should make an explicit decision whether imported source media, models, caches, logs, and project files are backed up. Recommended: inspect the merged release manifest and document intended backup behavior; add explicit include/exclude rules (or disable backup) if sensitive media should remain device-local.
 - No manifest change made; no release APK was rebuilt or inspected for merged backup attributes.
+
+
+## Continuation — parser/resource boundaries, project cleanup, and export lifecycle — 2026-12-24 WIB
+
+### Files reviewed in this pass
+- `src/crates/concat-media/src/probe.rs` blob `07725809d8f56e044b1bbb9c452d1111393d8d43`
+- `src/crates/concat-media/src/svg.rs` blob `b128fce00080b226db8928f4f1cfd00701da5e98`
+- `src/crates/concat-media/src/ffi.rs` blob `30ef17795e32d53653a9b3f84d5d395f5b80f76b`
+- `src/crates/concat-media/src/decode.rs` blob `60c19c9a29b9938de072707ddc9fd5c1e6b47adb`
+- `src/crates/concat-media/Cargo.toml` blob `e5586ef486798dcdf810749a9193f33d998635d4` (FFmpeg wrapper dependency and resvg 0.48)
+- `src/crates/concat-host/src/projects.rs` blob `363bd548377acb29367d1995acdc4599b2998dde`
+- `android-native/app/src/main/java/app/concat/editor/export/ExportManager.kt` blob `15223daaffbe00f948a5af5382a9ee754c51e17f`
+- `android-native/app/src/main/java/app/concat/editor/ui/editor/EditorScreen.kt` blob `e365200f9e063fd0eb1b9673d2494383d93b63a2`
+- `android-native/app/src/main/java/app/concat/editor/ui/editor/EditorViewModel.kt` blob `559c52aa8bd12190a103df377f16137e287f3502`
+- `android-native/app/src/main/AndroidManifest.xml` blob `d8908deca426b0fdea4bf29464be474bb3070a50`
+- `android-native/app/build.gradle.kts` blob `68e0536c2b000ba33a3fff90d3f295fe4ee59309`
+
+### Media parser / SVG observations
+- `concat_media::probe()` calls `svg::readable()` for SVG/SVGZ paths, then opens the resulting path through FFmpeg's `format::input()`. The reviewed wrapper does not set explicit FFmpeg protocol/format whitelists, input byte caps, or a wall-clock probe timeout.
+- SVG handling reads the entire source file with `std::fs::read()` into memory and parses/renders it through resvg/usvg. It scales the rendered long side to 3840 pixels, which bounds output dimensions, but there is no explicit source SVG byte ceiling in this function. The SVG renderer is an additional parser/resource boundary beyond FFmpeg.
+- The media import candidate therefore includes more than disk consumption: very large SVG input can create memory pressure during the render stage, and media probing has no explicit application-level timeout visible in the wrapper. No crash, hang, parser exploit, external file read, or network request was reproduced. Keep these as hardening questions, not confirmed vulnerabilities.
+- `EditorScreen.kt` uses Android Photo Picker for images/videos and `OpenMultipleDocuments()` with `audio/*` for audio. It does not expose a general arbitrary-file picker in the reviewed import entry points. The picker limits count in selected flows but does not enforce file byte size.
+- Further protocol/playlist analysis remains pending: FFmpeg's default demuxer/protocol behavior should be verified for selected local playlist/container formats before asserting whether a crafted file can cause outbound network or secondary-file access. No SSRF claim is made.
+
+### Project/cache cleanup review
+- `projects::clear_cache()` checks the cache root with `symlink_metadata`, refuses symlink/non-directory roots (and Windows reparse points), recursively walks entries using `DirEntry::file_type()`, and removes symlink entries as links rather than following them. It preserves derived media and paths referenced by the saved project document.
+- Existing unit tests include a cache-root symlink refusal test and preservation/removal tests for cache contents. These tests were source-reviewed only; they were not run in this audit session.
+- Project history removal (`projects::forget()`) removes a project from the recents list but intentionally leaves its folder intact. This is documented behavior, not a deletion vulnerability. User data remains until the user removes the project folder through the supported project/file management workflow; inspect the UI and actual folder deletion paths separately.
+- No obvious symlink-following bug was identified in the reviewed cache sweep. Race resistance against a same-user actor swapping entries during cleanup was not proven.
+
+### Export lifecycle review
+- Android exports are written under `cacheDir/exports` with a sanitized title and timestamp. They are copied into MediaStore; on copy/publication failure the partially created MediaStore row is deleted. On success, the export file under cache remains available for in-app sharing through FileProvider if needed.
+- No explicit deletion of completed export cache files was found in the reviewed `ExportManager`; however, these are under Android's cache directory, which the OS may clear. This is a disk-retention/cleanup improvement candidate, not a confidentiality boundary failure. No code change made.
+- ExportService is non-exported in the manifest. FileProvider is non-exported and configured for the exports cache and app logs only.
+
+### Backup policy and build configuration qualification
+- Manifest sets `targetSdk = 35`, but no explicit `allowBackup`, `fullBackupContent`, or `dataExtractionRules` attributes were found in the source manifest. No backup-rule XML exists in the app's `res/xml` tree at this revision.
+- The final merged release manifest and generated APK were not inspected. Therefore, backup eligibility of imported media remains a policy concern pending merged-manifest/APK verification; no data disclosure has been demonstrated.
+
+### Current conclusions
+- `ANDROID-IMPORT-RESOURCE-001` remains a low-severity user-mediated resource-exhaustion/hardening candidate; the engine probe and SVG rendering wrapper also lack explicit resource ceilings in the reviewed code.
+- `ANDROID-BACKUP-001` remains a backup-policy question pending release artifact verification.
+- Project cache cleanup contains meaningful symlink defenses; no confirmed traversal issue found.
+- Export cache retention is a cleanup concern only.
+- No source patch was made in this pass. No tests, Android build, APK inspection, device/emulator test, malicious media test, SVG stress test, FFmpeg network/protocol test, or storage exhaustion reproduction was run.
+- Next: inspect FFmpeg feature/protocol behavior and accepted formats; inspect full project deletion UI/engine path and export cancellation/failure cleanup; inspect Android release manifest merging and backup behavior; then prioritize a configurable streaming import limit and bounded SVG source size with compatibility tests.

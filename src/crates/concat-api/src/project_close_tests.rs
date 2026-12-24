@@ -84,6 +84,38 @@ fn unblock(path: &str) {
     std::fs::remove_dir(Path::new(path).join("concat.json")).expect("clears the block");
 }
 
+#[cfg(unix)]
+#[test]
+fn opening_through_an_in_root_symlink_adopts_the_canonical_project_path() {
+    use std::os::unix::fs::symlink;
+
+    let (mut api, scratch) = scratch_api();
+    let allowed = scratch.path().join("allowed");
+    std::fs::create_dir_all(&allowed).expect("allowed root");
+    let info = projects::create(
+        &allowed.to_string_lossy(),
+        "Canonical",
+        1280,
+        720,
+        25,
+        1,
+        [0, 0, 0, 255],
+    )
+    .expect("project");
+    let canonical = Path::new(&info.path).canonicalize().expect("canonical path");
+    let alias = scratch.path().join("project-alias");
+    symlink(&info.path, &alias).expect("symlink alias");
+    api.restrict_writes_to(vec![allowed]);
+
+    api.open(&alias.to_string_lossy()).expect("opens through alias");
+
+    let canonical_text = canonical.to_string_lossy().into_owned();
+    let alias_text = alias.to_string_lossy().into_owned();
+    assert!(api.sessions.contains_key(&key_of(&canonical_text)));
+    assert!(!api.sessions.contains_key(&key_of(&alias_text)));
+    assert_eq!(api.open.holder(&canonical_text), Some(Holder::Api));
+}
+
 #[test]
 fn a_save_the_disk_refuses_keeps_the_edit_and_a_later_save_lands() {
     let (mut api, scratch) = scratch_api();

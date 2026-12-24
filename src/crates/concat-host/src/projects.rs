@@ -565,6 +565,26 @@ fn replace_whole(target: &Path, bytes: &[u8]) -> Result<(), String> {
     temporary.put_in_place(target)
 }
 
+/// Copies a file to a destination without ever opening the destination
+/// itself. A project may contain a symlink at a backup path; writing via
+/// std::fs::copy would follow it and overwrite a file outside the project.
+/// The temporary is created with create_new beside the target, then renamed
+/// over the directory entry so a symlink target is never followed.
+pub(crate) fn copy_whole(source: &Path, target: &Path) -> Result<(), String> {
+    let mut input = std::fs::File::open(source)
+        .map_err(|error| format!("could not read {}: {error}", source.display()))?;
+    let mut temporary = Temporary::create(target)?;
+    let output = temporary
+        .file
+        .as_mut()
+        .ok_or_else(|| format!("could not write {}: temporary is closed", target.display()))?;
+    std::io::copy(&mut input, output)
+        .map_err(|error| format!("could not copy {}: {error}", source.display()))?;
+    flush_to_device(output)
+        .map_err(|error| format!("could not flush {}: {error}", target.display()))?;
+    temporary.put_in_place(target)
+}
+
 /// A file being written beside the one it will replace, removed again on
 /// every way out but [`Temporary::put_in_place`]: a save that fails leaves
 /// the folder as it found it.

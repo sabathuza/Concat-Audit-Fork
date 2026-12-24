@@ -969,3 +969,18 @@ The injected stream-failure test now seeds an existing `keep.bin` file and asser
 ### MCP TCP UI warning trace completed
 
 Current fork/main source confirms the server is disabled by default and uses loopback `127.0.0.1:7420`. The Automation settings page computes whether the selected host is loopback and displays a danger-styled exposed-address warning plus a one-click action to revert to `127.0.0.1` for any non-loopback host. This resolves the prior pending UI-warning trace for current fork/main. The transport remains cleartext; the warning is a user-facing guard, not encryption. Exact release-tag UI behavior has not been separately checked.
+
+### Session close checkpoint — continuation pass 2026-12-24
+
+Additional durable work since the prior checkpoint:
+- Shader validator partial hardening: switch-local breaks, statically false if branches, and literal/named-constant false break-if no longer satisfy the outer loop's exit check. Dynamic conditional exits remain unresolved.
+- Strengthened Android media failure test to prove a pre-existing media file survives while only the newly-created partial file is removed.
+- Completed inventory of all seven GitHub Actions workflows. Six now have workflow-level `contents: read`; release publish and model mirror retain job-level `contents: write`; terms workflow remains `permissions: {}` with narrowly scoped job permissions.
+- Traced MCP exposure UI and verified the exact v0.2.14 source: API disabled by default, loopback default `127.0.0.1:7420`, non-loopback warning, and one-click loopback reset. TCP is still plaintext; this is a positive control, not encryption.
+
+Latest relevant commits:
+- Android regression test: 077a4111fbc85fd6684a4df7353cd9476215d984
+- All-workflow read-only defaults: 9dd4e9ab95d1b3e8222d7fb0f6f8cd7ad93667cd, a8a630c95148aabed91794cdafab71921ca94a77
+- MCP warning source documentation: fee2b6cfef25e2f76ba2807fb05392a5faaaf561, 68fc79048ad2bc34bb84073392f7def2e2f37b99
+
+**Execution status:** GitHub reports all seven workflows active but `/actions/runs` currently returns `total_count: 0`. No Rust, Kotlin, Gradle, emulator, APK, or GPU test result is available. All committed code fixes remain unverified until CI/build/test execution. The upstream v0.2.14 release is unchanged.

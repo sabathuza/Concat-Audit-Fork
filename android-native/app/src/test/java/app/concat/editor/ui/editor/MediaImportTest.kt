@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah
+
+package app.concat.editor.ui.editor
+
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.nio.file.Files
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class MediaImportTest {
+    @Test
+    fun failedStreamCopyRemovesOnlyItsPartialTarget() {
+        val directory = Files.createTempDirectory("concat-media-import-test").toFile()
+        try {
+            val broken = object : InputStream() {
+                private var sent = false
+
+                override fun read(): Int = throw IOException("single-byte read not expected")
+
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                    if (sent) throw IOException("injected stream failure")
+                    sent = true
+                    val bytes = "partial".toByteArray()
+                    bytes.copyInto(buffer, offset, 0, minOf(bytes.size, length))
+                    return minOf(bytes.size, length)
+                }
+            }
+
+            try {
+                copyToMediaDirectory(broken, directory, "clip.mp4")
+                throw AssertionError("copy should fail")
+            } catch (expected: IOException) {
+                assertEquals("injected stream failure", expected.message)
+            }
+
+            assertTrue(
+                "a failed copy must not leave an orphaned partial file",
+                directory.listFiles().orEmpty().isEmpty(),
+            )
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun repeatedDisplayNamesCreateDistinctFiles() {
+        val directory = Files.createTempDirectory("concat-media-import-test").toFile()
+        try {
+            val first = copyToMediaDirectory("one".byteInputStream(), directory, "same.mp4")
+            val second = copyToMediaDirectory("two".byteInputStream(), directory, "same.mp4")
+
+            assertNotEquals(first.absolutePath, second.absolutePath)
+            assertEquals("one", first.readText())
+            assertEquals("two", second.readText())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+}

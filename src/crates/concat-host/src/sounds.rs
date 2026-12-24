@@ -556,6 +556,47 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn user_sound_library_refuses_a_symlinked_root_for_read_write_and_delete() {
+        use std::os::unix::fs::symlink;
+        let base = scratch("root-link");
+        let outside = base.join("outside");
+        std::fs::create_dir(&outside).expect("outside");
+        let victim = outside.join("keep.wav");
+        std::fs::write(&victim, b"keep").expect("victim");
+        let root = base.join("audio");
+        symlink(&outside, &root).expect("audio symlink");
+
+        assert!(Library::at(root.clone()).sounds.is_empty());
+        let mut library = Library { dir: root.clone(), sounds: Vec::new() };
+        assert!(library.add(Sound {
+            id: "x".into(), name: "x".into(), file: "x.wav".into(),
+            duration: 1.0, category: String::new(), bars: vec![], added: 1,
+        }).is_err());
+        let mut forged = Library {
+            dir: root.clone(),
+            sounds: vec![Sound {
+                id: "external".into(), name: "external".into(), file: "keep.wav".into(),
+                duration: 1.0, category: String::new(), bars: vec![], added: 1,
+            }],
+        };
+        assert!(forged.remove("external").is_err());
+        assert_eq!(std::fs::read(&victim).expect("outside file remains"), b"keep");
+        assert!(root.symlink_metadata().expect("link").file_type().is_symlink());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn free_name_treats_dangling_symlinks_as_occupied() {
+        use std::os::unix::fs::symlink;
+        let dir = scratch("dangling-name");
+        symlink(dir.join("missing-target"), dir.join("Whoosh.wav")).expect("dangling symlink");
+        assert_eq!(free_name(&dir, "Whoosh", "wav"), "Whoosh 2.wav");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn only_sound_files_are_taken() {
         assert!(is_sound(Path::new("/a/Rain.WAV")));

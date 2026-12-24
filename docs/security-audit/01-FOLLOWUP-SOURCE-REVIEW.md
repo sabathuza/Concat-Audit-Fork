@@ -215,3 +215,21 @@ A deeper enumeration of every `self.writable(...)` call in `src/crates/concat-ap
 **New finding: `MCP-WRITE-ROOTS-001` — confirmed write-root enforcement bypass by source inspection.** A caller with a valid API/MCP session can provide an existing project path outside configured write roots to `ProjectOpen`, then modify the in-memory project and call `ProjectSave` (or `ProjectClose(save=true)`). The project lock acquisition may also write a lock file in that external project directory. This defeats the advertised write-root boundary for existing projects. No runtime proof-of-concept or patch was performed.
 
 Recommended remediation: choose an explicit policy. If roots are intended as a security boundary, validate project paths on `ProjectOpen` and re-check the canonical project path immediately before every disk mutation (`ProjectSave`, close-with-save, and any other save path). If external project reads are a supported feature, separate `read_roots` from `write_roots`, and require the project to be under a write root before any save/lock mutation. Add regression tests for open-outside-root, save-outside-root, close-with-save-outside-root, symlinked paths, and allowed in-root behavior. Avoid relying on a check performed only at open time; re-check at the mutation boundary.
+
+## 13. Focused regression tests added (current fork/main)
+
+Test-only changes were committed:
+
+1. src/crates/concat-api/src/project_close_tests.rs adds:
+   - outside-root ProjectOpen must be refused and must not retain a lock/claim;
+   - ProjectSave must be refused if the project is outside roots, even if opened before roots were restricted;
+   - ProjectClose(save=true) must be refused on the same boundary and must leave the session/claim intact after the failed save.
+
+2. src/crates/concat-effects/src/shader.rs adds one hostile-shader test covering:
+   - if (false) { break; } inside an endless loop;
+   - continuing { break if false; };
+   - a break inside a switch nested in an endless loop.
+
+The shader test is grounded in the observed implementation: breaks() recursively descends into Switch case bodies, although a WGSL break there terminates the switch rather than its enclosing loop. It also accepts a constant-false conditional break as a syntactic exit. The test deliberately asserts refusal; a robust fix must preserve valid bounded loops.
+
+**Important limitations:** Neither test suite was run in this session. They are regression tests only, not a patch. Their compilation and expected failure remain to be verified in a Rust build environment. No runtime exploit, Android device test, GPU hang, or application behavior was reproduced. The two commits are d9b89e394060a505426817a17af34ee98b3256aa and dcaf71f6d8dfcd9c5e54c5864d9b2a1c31c5131f.

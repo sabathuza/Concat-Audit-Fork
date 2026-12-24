@@ -1697,6 +1697,51 @@ mod tests {
         ))
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn settings_save_refuses_a_symlinked_staging_file() {
+        use std::os::unix::fs::symlink;
+        let dirs = scratch("settings-staging-symlink");
+        let outside = tempfile::tempdir().expect("outside");
+        let victim = outside.path().join("victim");
+        std::fs::write(&victim, b"keep").expect("victim");
+        let staging = dirs.config.join(format!("{FILE}.{}.part", std::process::id()));
+        symlink(&victim, &staging).expect("staging symlink");
+        assert!(!Preferences::default().save_reading(&dirs, |path| std::fs::read(path)));
+        assert_eq!(std::fs::read(&victim).expect("victim remains"), b"keep");
+        let _ = std::fs::remove_dir_all(dirs.config.parent().expect("root"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn settings_save_refuses_a_symlinked_config_directory() {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir().expect("root");
+        let outside = tempfile::tempdir().expect("outside");
+        let victim = outside.path().join("sentinel");
+        std::fs::write(&victim, b"keep").expect("victim");
+        let config = root.path().join("config");
+        symlink(outside.path(), &config).expect("config symlink");
+        let dirs = AppDirs { config, data: root.path().join("data") };
+        assert!(!Preferences::default().save_reading(&dirs, |path| std::fs::read(path)));
+        assert_eq!(std::fs::read(&victim).expect("victim remains"), b"keep");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn settings_load_refuses_a_symlinked_settings_file() {
+        use std::os::unix::fs::symlink;
+        let dirs = scratch("settings-load-symlink");
+        let outside = tempfile::tempdir().expect("outside");
+        let victim = outside.path().join("external-settings");
+        std::fs::write(&victim, br#"{"dark":false}"#).expect("victim");
+        symlink(&victim, dirs.config.join(FILE)).expect("settings symlink");
+        let loaded = Preferences::load_reading(&dirs, |path| std::fs::read(path), &[]);
+        assert_eq!(loaded.dark, None, "external settings are not loaded");
+        assert!(loaded.disk.seen().unread);
+        let _ = std::fs::remove_dir_all(dirs.config.parent().expect("root"));
+    }
+
     fn on_disk(dirs: &AppDirs) -> Value {
         serde_json::from_slice(&std::fs::read(dirs.config.join(FILE)).expect("a settings file"))
             .expect("settings that read")

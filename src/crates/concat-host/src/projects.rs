@@ -588,6 +588,11 @@ fn replace_whole(target: &Path, bytes: &[u8]) -> Result<(), String> {
 /// std::fs::copy would follow it and overwrite a file outside the project.
 /// The temporary is created with create_new beside the target, then renamed
 /// over the directory entry so a symlink target is never followed.
+/// Writes bytes to a file without opening or following the destination entry.
+pub(crate) fn write_bytes_whole(target: &Path, bytes: &[u8]) -> Result<(), String> {
+    replace_whole(target, bytes)
+}
+
 pub(crate) fn copy_whole(source: &Path, target: &Path) -> Result<(), String> {
     let mut input = std::fs::File::open(source)
         .map_err(|error| format!("could not read {}: {error}", source.display()))?;

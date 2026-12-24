@@ -842,7 +842,7 @@ pub fn poster_cache(project: &str) -> PathBuf {
 pub fn poster_frame(project: &str) -> Result<Vec<u8>, String> {
     let root = Path::new(project);
     let manifest = crate::session::document_path(root);
-    let cached = poster_cache(project);
+    let cached = artwork_file(project, "poster.jpg")?;
 
     let fresh = match (std::fs::metadata(&cached), std::fs::metadata(&manifest)) {
         (Ok(cache), Ok(source)) => match (cache.modified(), source.modified()) {
@@ -873,10 +873,9 @@ pub fn poster_frame(project: &str) -> Result<Vec<u8>, String> {
     let bytes = concat_media::jpeg(&frame, 4).map_err(describe)?;
 
     // Best effort: a failed cache write only means regenerating next launch.
+    let _ = projects::write_bytes_whole(&cached, &bytes);
+    // The poster from before the black check, no longer read.
     if let Some(parent) = cached.parent() {
-        let _ = std::fs::create_dir_all(parent);
-        let _ = std::fs::write(&cached, &bytes);
-        // The poster from before the black check, no longer read.
         let _ = std::fs::remove_file(parent.join("preview.jpg"));
     }
     Ok(bytes)

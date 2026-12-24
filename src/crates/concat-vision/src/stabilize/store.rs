@@ -399,6 +399,46 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn motion_store_refuses_a_symlinked_project_cache() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("concat-motion-linked-root-{}", std::process::id()));
+        let outside = std::env::temp_dir().join(format!("concat-motion-linked-outside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&outside);
+        std::fs::create_dir_all(&root).expect("root");
+        std::fs::create_dir_all(&outside).expect("outside");
+        let sentinel = outside.join("sentinel");
+        std::fs::write(&sentinel, b"keep").expect("sentinel");
+        symlink(&outside, root.join("cache")).expect("cache symlink");
+        let dir = root.join("cache/stabilize/0000000000000000-v1");
+        let motion = Motion { aspect: 1.0, ..Motion::default() };
+        assert!(motion.write(&dir).is_err());
+        assert!(Motion::read(&dir).is_none());
+        assert_eq!(std::fs::read(&sentinel).expect("sentinel remains"), b"keep");
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn motion_write_refuses_a_symlinked_partial_file() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("concat-motion-linked-part-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("root");
+        let dir = root.join("cache/stabilize/0000000000000000-v1");
+        ensure_motion_directory(&dir).expect("motion dir");
+        let victim = root.join("victim");
+        std::fs::write(&victim, b"keep").expect("victim");
+        symlink(&victim, dir.join("motion.part")).expect("partial symlink");
+        let motion = Motion { aspect: 1.0, ..Motion::default() };
+        assert!(motion.write(&dir).is_err());
+        assert_eq!(std::fs::read(&victim).expect("victim remains"), b"keep");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn the_text_form_reads_back() {
         let mut motion = Motion {

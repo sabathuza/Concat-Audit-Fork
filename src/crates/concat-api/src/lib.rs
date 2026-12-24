@@ -386,12 +386,13 @@ impl Api {
         self.open = open;
     }
 
-    /// Confines every write to `roots`: from here on a created project, an
-    /// instantiated template, an export and a preview file must land under
-    /// one of them, and any other path is `refused`. Reads - a probe, a
-    /// project opened by path - are not confined. An empty list confines
-    /// nothing, which is right for the process's own owner at a terminal
-    /// and wrong for a socket.
+    /// Confines project access that can create a writable session, and
+    /// every explicit output destination, to `roots`. Opening a project
+    /// claims a lock file and creates a session that can be edited, so it
+    /// is refused outside these roots too; saving re-checks the path at the
+    /// disk-write boundary. Read-only probes remain unrestricted. An empty
+    /// list confines nothing, which is right for the process's own owner at
+    /// a terminal and wrong for a socket.
     pub fn restrict_writes_to(&mut self, roots: Vec<PathBuf>) {
         self.roots = roots
             .into_iter()
@@ -715,6 +716,9 @@ impl Api {
 
     /// [`Request::ProjectOpen`].
     pub fn open(&mut self, path: &str) -> Result<EditorView, ApiError> {
+        // Opening claims a project lock and creates a writable session.
+        // Treat it as a write-capable operation, not an unrestricted read.
+        self.writable(path)?;
         let key = key_of(path);
         if let Some(session) = self.sessions.get(&key) {
             return Ok(view_of(session, None));
@@ -785,6 +789,10 @@ impl Api {
 
     /// [`Request::ProjectSave`].
     pub fn save(&mut self, path: &str, name: Option<&str>) -> Result<(), ApiError> {
+        // Re-check immediately before the session writes project files. This
+        // also protects close(save=true) and sessions opened before roots
+        // were restricted or changed.
+        self.writable(path)?;
         self.session_mut(path)?.save(name).map_err(ApiError::failed)
     }
 

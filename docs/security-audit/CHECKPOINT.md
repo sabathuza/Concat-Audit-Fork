@@ -120,3 +120,38 @@ Latest audit documentation commit: `0639554772d62f49a5e90607da217f9317c450b7`.
 The exact `v0.2.14` tag tree was subsequently resolved. It does not contain `account.rs` or `packs.rs`; those files belong to current upstream `main`, not the audited APK's tagged source tree. Earlier account/Hub and pack-ingestion findings are therefore current-main-only until re-audited at the tag. The tag commit `ef21b1520bb72fd49f6db26191f80784f0ab491f` is reported by GitHub as unsigned (`verified: false`). Exact-tag network files include `concat-host/src/net.rs` and `route.rs`; exact-tag MCP files include `concat-server/src/lib.rs` and `discovery.rs`. See the correction and blob identifiers in `01-FOLLOWUP-SOURCE-REVIEW.md`.
 
 This correction supersedes any implication that current-main `account.rs`/`packs.rs` behavior was verified in APK v0.2.14. Release-specific audit status for those areas is now **NOT VERIFIED** pending source-path/call-site review at the exact tag.
+
+
+## Supplemental review — 2026-12-24 (WIB)
+
+### Network proxy behavior (confirmed source behavior; policy/privacy consideration)
+- Source: upstream `src/crates/concat-host/src/net.rs` and `src/crates/concat-host/src/route.rs`, tag `v0.2.14`.
+- `route.rs` selects a proxy from environment variables first, then platform system settings on supported desktop platforms; loopback is explicitly excluded.
+- `net.rs::get` first tries the selected proxy. If the proxied request fails with a transport error (not an HTTP status), it retries the same request directly without the proxy.
+- If proxy URL parsing fails in `route.rs`, the code logs a warning and returns no proxy route, which means the request proceeds directly.
+- This is not proof of malicious behavior and appears intentionally designed for stale/unusable proxy settings so downloads still work. However, it means proxy configuration is not fail-closed: a user relying on the proxy for privacy, filtering, or corporate egress policy may have traffic bypass it after a proxy failure or invalid proxy setting.
+- Classification: **DESIGN / PRIVACY-POLICY RISK**, not a confirmed data leak. Suggested hardening: offer an explicit strict-proxy mode (never direct-fallback) or make fallback opt-in, with clear UI/log disclosure. Tests should cover proxy failure and invalid proxy URL under both strict and compatibility modes.
+
+### MCP server controls — further source confirmation
+- Sources: `src/crates/concat-server/src/lib.rs`, `json.rs`, `token.rs`, `discovery.rs`, `client.rs`, tag `v0.2.14`.
+- Server mints 16 random bytes (128 bits) when no token is configured; caller-supplied token must be at least 20 characters and estimated entropy >=64 bits.
+- Token comparison loops over expected bytes and accumulates differences; code includes tests for first/last-byte mismatch and length mismatch.
+- JSON transport limits: 4 MiB normal line, 4 KiB auth line, 5-second auth timeout, 64 authenticated connections, 32 pending auth connections, 10-second write timeout, and bounded outbox.
+- TCP has no TLS. The source explicitly documents that non-loopback binds require an external encryption layer. This is a material exposure risk if an operator binds to a LAN/public interface without TLS; token and project data traverse that channel without transport encryption. The code deliberately allows such binds rather than enforcing TLS.
+- Default write roots are the user's home when no roots are supplied; explicit `/` allows writes anywhere. The API applies write confinement to the configured roots. This is powerful by design: only expose the server to trusted local agents and set narrow roots.
+- Discovery file contains the bearer token; on Unix it is written mode 0600 and atomically renamed from a staging file. Windows relies on per-user config-folder permissions per source comments.
+- The JSON client removes its read timeout after authentication; individual calls can wait as long as the invoked method. Server-side resource limits still apply, but this is worth retaining in the DoS review.
+
+### CI and release workflow controls — positive evidence
+- Sources: `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `scripts/ci/deps.lock`, `scripts/ci/fetch.sh`, tag `v0.2.14`.
+- CI workflow comments and inspected action references show actions pinned to full commit SHAs, with Dependabot configured to propose updates.
+- CI runs on push to main, pull requests, manual dispatch, and workflow_call; inspected triggers did not include `pull_request_target`.
+- Release workflow separates build/test jobs from the publishing job; the publishing job declares `contents: write` and produces a draft release for human publication.
+- Prebuilt CI dependencies are pinned by URL plus SHA-256. `fetch.sh` downloads with curl and rejects/deletes a file whose digest does not match. Maven Central has a Google mirror fallback, but the same pinned digest is checked.
+- These are useful supply-chain controls. They prove byte consistency against repository-pinned digests, not that upstream binaries are benign or independently reproducible.
+- The FFmpeg artifacts in `deps.lock` are from BtbN autobuild release URLs, including a dated build and a version string beyond the FFmpeg 8.1.3 tag. Hash pinning protects against silent replacement after the digest was committed; independent build provenance/signature attestation was not established in this review.
+
+### Scope corrections
+- The source tree for tag `v0.2.14` does not expose all paths exactly as some prior notes described; for example, the current tag's concat-server source is under `src/crates/concat-server/src/`. Use the exact paths recorded in this checkpoint when resuming.
+- Some paths mentioned in earlier notes (such as `account.rs` and `packs.rs`) could not be fetched at the tag ref through the contents endpoint in this pass. Their prior findings remain provisional until their exact tag tree/blob is verified. Do not infer that a 404 means a file is absent or vulnerable.
+- No source patch was applied in this pass. No compilation or tests were run; review was static against the upstream tag.

@@ -48,3 +48,10 @@ Audit status: Ongoing. This is not a security certification.
 
 - docs/security-audit/CHECKPOINT.md — chronological checkpoints and next-work queue.
 - docs/security-audit/01-FOLLOWUP-SOURCE-REVIEW.md — detailed source review, evidence SHAs, and limitations.
+
+### Remediation tracking — MCP-WRITE-ROOTS-001 (2026-12-24 WIB)
+
+A draft remediation PR is open: https://github.com/sabathuza/Concat-Audit-Fork/pull/1 (branch `audit/mcp-write-root-guard`). It adds write-root checks in `Api::open()` and immediately before `Api::save()`; close-with-save inherits the save check. Two regression tests cover outside-root open/no-lock and save/close-save after roots are narrowed.
+
+**Status remains confirmed source-level finding / remediation pending.** The PR is unmerged. Tests have not been executed locally, and the GitHub Actions run lookup returned no run at the time checked. Do not mark fixed until CI/test evidence and review are available.
+

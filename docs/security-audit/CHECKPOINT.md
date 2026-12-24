@@ -1266,3 +1266,8 @@ Inspected `replace_from_dmg()` and `swap_bundle()`. The mountpoint is a predicta
 ### UI call-site trace
 
 `src/crates/concat/src/panes/settings.rs` shows `install_version()` is the UI worker flow: fetch manifest package, download/verify it, then immediately call `updates::install()`. This confirms the updater is invoked from the user's version-install action; it does not expose a separate remote caller or establish a remote attacker path.
+
+
+### Final updater source verification (2026-12-24 15:47 WIB)
+
+After documentation updates, `updates.rs` received formatting-only commit `39610bf6c256f722a0fadc5994ce52f87a40f5c4`; final source blob is `cd77f5e4c8ea7ec3d79bc476f192e49703a0ae85`. Re-fetched source confirms the update-directory guard, Windows reparse-point check, and Unix regression test remain present. Re-fetched findings register and follow-up review confirm both updater findings and the verify/publish TOCTOU hypothesis are recorded. GitHub Actions returned zero push workflow runs for the directory-guard commit and final formatting commit. Tests remain unexecuted.

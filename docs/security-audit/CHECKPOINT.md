@@ -1392,3 +1392,6 @@ TITLE-CACHE test follow-up: corrected regression test commit `0193fd6b2aef9f593d
 - **Completed:** final-component real-directory/reparse-point validation added to save/list/delete; Unix regression test added and fixture corrected.
 - **Not completed:** test/build/clippy/fmt/runtime execution; parent-component and concurrent-race hardening.
 - **Next:** continue reviewing cache roots and partial-output files in remaining host modules; obtain Rust/Android build environment for verification.
+
+
+Source formatting follow-up: latest `titles.rs` blob `0d9c7431e2e9ee905ef2b6d35b1333f867e80b46` and `templates.rs` blob `d9e96c9d37fb8fbf11699f26b8c6926bdc07b967`. Formatting was adjusted manually; rustfmt and tests remain unexecuted.

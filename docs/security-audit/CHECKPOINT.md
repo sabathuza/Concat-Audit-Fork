@@ -1767,3 +1767,14 @@ REVERSE follow-up: `5405a2f9ad76c8d71a4c361ed6b5f8491529e8be` reserves mux outpu
 - Export cache retention is a cleanup concern only.
 - No source patch was made in this pass. No tests, Android build, APK inspection, device/emulator test, malicious media test, SVG stress test, FFmpeg network/protocol test, or storage exhaustion reproduction was run.
 - Next: inspect FFmpeg feature/protocol behavior and accepted formats; inspect full project deletion UI/engine path and export cancellation/failure cleanup; inspect Android release manifest merging and backup behavior; then prioritize a configurable streaming import limit and bounded SVG source size with compatibility tests.
+
+
+### Android project deletion path review
+- `ProjectsScreen.delete(project)` first attempts to close the project and then calls `File(project.path).deleteRecursively()`. Project creation uses `app.projectsDir`, which resolves to Android `getExternalFilesDir(null)/Concat` (or private `filesDir/Concat` fallback).
+- Project entries are loaded from the engine's recent-project list. The Android UI path reviewed does not show a document picker that accepts arbitrary project-folder paths; however, deletion itself does not independently canonicalize and constrain `project.path` to `app.projectsDir`.
+- The path is normally app-generated and stored in app-private engine configuration, so no untrusted remote or ordinary external-app route to control it was found. A malformed/tampered recent-project record could nevertheless make the delete operation target an unintended path if such a record can be introduced (e.g. through local data modification or a future import/restore feature).
+- Classification: **DEFENSE-IN-DEPTH PATH-CONTAINMENT GAP**, not a confirmed exploitable vulnerability. Recommended hardening: canonicalize both project root and selected project path; require the selected path to be a strict child of the canonical projects directory (not the directory itself); reject symlink/reparse-point roots; and test sibling-prefix tricks, `..`, absolute outside paths, and symlink cases before calling recursive deletion. Apply equivalent containment checks to duplicate/template operations if their source path can ever be externally influenced.
+- No patch made because the intended behavior for projects restored/moved from another app-controlled location has not been confirmed. No Android runtime test was run.
+
+### Latest checkpoint pointer
+- This pass's documentation commit: `5f005916e2f2043e1de0411860d56e184dde2142`.

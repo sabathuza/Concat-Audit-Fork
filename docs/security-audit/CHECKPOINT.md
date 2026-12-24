@@ -998,3 +998,9 @@ Fork/main remediation:
 Commits: dd7f268ca8434026db761a3cef01732011c1d95b (implementation), cee75422590f3cbf0b772ce4ea4aabe8a35b5d2c (tests).
 
 No Rust build/test execution has been performed. This closes the source-level empty-PathBuf prefix edge in the fork only, pending tests. The exact upstream v0.2.14 source remains unpatched.
+
+### CI workflow permissions re-audit (2026-12-24)
+
+Corrected CI-PERMISSIONS-001: the previous statement that CI/mobile workflows lacked top-level least-privilege permissions was inaccurate. All seven current fork/main workflows were inspected. Six set top-level `contents: read`; `terms.yml` sets top-level `permissions: {}`. Jobs that publish or update the terms confirmation branch grant write permissions only at job scope. The terms workflow's privileged `pull_request_target` job does not check out or execute PR code; its external contributor-assistant action is pinned by full SHA. Android signing secrets are injected only into the dedicated, guarded signing step.
+
+Disposition: CI-PERMISSIONS-001 is closed as **not substantiated** on current fork/main, with a residual supply-chain review of the pinned CLA action. The GitHub Actions API reports zero runs for branch main at the time of this check; no tests/builds have been verified.

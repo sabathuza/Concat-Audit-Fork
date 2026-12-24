@@ -357,3 +357,11 @@ The same positive control is present in the exact upstream release tag:
 - `src/crates/concat-server/src/lib.rs`, blob `b9095ad49b064675974bf2a05db4db8395dfe2ea`: documents that TCP has no encryption and non-loopback use belongs behind an encrypted transport.
 
 Therefore this warning/default positive control is confirmed for upstream v0.2.14 source too. The residual cleartext risk remains for deliberate non-loopback use without a tunnel; no TLS has been added to the TCP transport.
+
+## 18. Empty and relative write-root normalization (current fork/main)
+
+A further edge in the enforcement patch was addressed. Api::restrict_writes_to() previously retained PathBuf("") when canonicalization failed. Because an empty path can match as a component prefix, this is unsafe to retain as a configured boundary. Relative roots that do not yet exist were also left relative while requested paths are resolved as absolute paths.
+
+The fork now maps empty root entries to ".", resolves relative roots against current_dir(), then uses the existing-ancestor resolver to canonicalize even not-yet-created descendants. Tests cover empty-root normalization and relative non-existent roots. Commits: dd7f268ca8434026db761a3cef01732011c1d95b and cee75422590f3cbf0b772ce4ea4aabe8a35b5d2c.
+
+Tests remain unrun. This is fork/main-only; upstream v0.2.14 still has the original implementation.

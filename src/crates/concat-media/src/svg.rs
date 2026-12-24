@@ -98,10 +98,31 @@ fn drawing_of(path: &Path, metadata: &std::fs::Metadata) -> PathBuf {
 /// placed bitmap - is found; without it such pictures were looked for
 /// beside the app and left out of the drawing.
 fn draw(bytes: &[u8], folder: Option<&Path>) -> std::result::Result<Vec<u8>, String> {
+    let resource_root = folder.and_then(|path| std::fs::canonicalize(path).ok());
     let mut options = resvg::usvg::Options {
-        resources_dir: folder.map(Path::to_path_buf),
+        resources_dir: resource_root.clone(),
         ..resvg::usvg::Options::default()
     };
+
+    // SVGs from users may reference images by path. Keep the supported
+    // sibling-image workflow, but do not let ../, absolute paths, or
+    // symlinks escape the directory containing the SVG.
+    let default_resolver = resvg::usvg::ImageHrefResolver::default_string_resolver();
+    options.image_href_resolver.resolve_string = Box::new(move |href, opts| {
+        let root = resource_root.as_ref()?;
+        let requested = Path::new(href);
+        let candidate = if requested.is_absolute() {
+            requested.to_path_buf()
+        } else {
+            root.join(requested)
+        };
+        let canonical = candidate.canonicalize().ok()?;
+        if !canonical.starts_with(root) {
+            log::warn!("SVG image reference escapes its resource directory; skipped.");
+            return None;
+        }
+        default_resolver(canonical.to_str()?, opts)
+    });
     options.fontdb_mut().load_system_fonts();
     let tree = resvg::usvg::Tree::from_data(bytes, &options)
         .map_err(|error| format!("not an SVG Concat can read: {error}"))?;

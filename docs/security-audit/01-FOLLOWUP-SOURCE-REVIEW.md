@@ -626,3 +626,10 @@ Fork commits: `458fcd74070dd741bc937419389ab8aafbb5b250` validates the final log
 Upstream `jub0t/Concat@v0.2.14` `src/crates/concat-vision/src/store.rs` blob `693d9439a07d890366568afe17648cd26c604937` matches the fork pre-patch source. `MaskStore::open()` traversed a symlinked mask store and read `model`/PNG entries through symlinks; `set_model()` and `put()` wrote with `std::fs::write`; `clear()` deleted masks and recursively removed `strokes` without validating the root. Stores live under the project cache, with smart-stroke region stores nested below them.
 
 Fork commits: `b870efd2a4acf3db354d712f01979704135cb89f` adds cache-chain validation, regular-file filtering, and exclusive creation for regenerable artifacts; `f3e3e8d2f4549402e1f3e38fbf81e5491abbcdfe` adds Unix root/file symlink tests; `cbd9590140b71a93e9defb7c8817b0562297d08e` adds parent-chain validation to mask loads. Latest `store.rs` blob `a124b228a004ded715c11002ff25444ebe2acfee`. Tests/build/format/runtime remain unexecuted; concurrent path replacement remains a limitation.
+
+
+## 44. TRIPWIRE-SYMLINK-001 — cutout/stabilization job marker
+
+Upstream `jub0t/Concat@v0.2.14` `src/crates/concat-host/src/jobs.rs` blob `9e82ba932dab5a716563fad1f5be2504cded22e5` matches the fork pre-patch source. `Tripwire::arm()` followed a linked job directory and wrote the predictable `running` marker with `std::fs::write`; `tripped()` read through a linked marker; `clear()` and `Drop` removed the marker without validating the parent directory.
+
+Fork commits: `57ca33e00cb2c49876a59e603e76c81f04525b2c` validates the directory chain, creates markers exclusively, and fails closed on linked marker files; `a3026bdcad9b8feca94f17f21033be5ff1f151a3` adds Unix tests for linked directories and marker files. Latest `jobs.rs` blob `ec4f7aeaffefac81f53a7203327c825ab42c6a4c`. Source/test definitions committed only; not executed. Parent path and concurrent replacement races remain open.

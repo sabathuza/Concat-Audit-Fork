@@ -1367,3 +1367,15 @@ A second-order read path was found inside otherwise real voice folders: `list()`
 ### SOUND-LIBRARY-SYMLINK-001 follow-up — preserve safe cleanup semantics (2026-12-24 18:24 WIB)
 
 A review of the new exclusive-copy path found a cleanup edge case: if `create_new()` failed because the selected destination already existed, unconditional error cleanup could remove an entry the current operation had not created. Commit `27593ea49dc114fa427db98f1ce19d74c53f8f79` now removes a partial destination only after this operation successfully reserved it. The same commit preserves the documented behavior that deleting a sound whose copy is already missing still forgets it from the index; regression coverage was added in `803c574e85337e4acfda286cc42f7313fb35f884`. Current `sounds.rs` blob: `986153c22f4a6a6c8346ac1b35457f75109834ea`. Source/test definitions re-fetched; test execution unavailable. This is a correctness follow-up to `SOUND-LIBRARY-SYMLINK-001`, not a new security finding.
+
+
+## Checkpoint — 2026-12-24 — TITLE-CACHE-SYMLINK-001
+
+- **Project:** Concat Android v0.2.14 security audit and `sabathuza/Concat-Audit-Fork` hardening.
+- **Status:** `K:37-1-0-1-0` — source review and patch committed; verification pending.
+- **Finding:** `TITLE-CACHE-SYMLINK-001`, confirmed in upstream v0.2.14 and fork pre-patch. A symlinked `data/titles` cache root could redirect stale PNG/JSON cleanup and title cache writes; `data/caption-previews` had related unsafe writes.
+- **Evidence:** upstream `titles.rs` blob `57928ee63ca67a1f423d2b834573ad3b5d4e431f`; fork pre-patch blob `3d87998e6a93ca865d66624625a100c25de70ee1`.
+- **Patch commits:** `225599216f85d46ee3809cef5692c7218ae0bb10`; regression test `d0c27c295007fba58d5fe6350d3977848d00f90d`; current source blob `474edc93beea3f41f2ad62967ec5816f4bdccfae`.
+- **Completed:** source comparison; directory and file guards; writes routed through existing exclusive-temp replacement helper; Unix regression test added.
+- **Not completed:** test/build/clippy/fmt execution, Windows runtime validation, exploit reproduction, parent-component and concurrent-race hardening.
+- **Next queue:** continue filesystem sink review in remaining `concat-host` modules; inspect card-cache callers and the enhancer/recording partial-file paths; then run available tests when a Rust/Android build environment is available.

@@ -1428,3 +1428,14 @@ Source formatting follow-up: latest `titles.rs` blob `0d9c7431e2e9ee905ef2b6d35b
 - **Completed:** cache root validation; non-symlink cache-hit check; exclusive partial reservations for PNG/video/audio/mux outputs; Unix regression tests defined.
 - **Not completed:** tests/build/clippy/fmt/runtime; Windows runtime validation; elimination of writer-reopen TOCTOU; parent-component confinement.
 - **Next queue:** audit `Tripwire` marker writes and remaining host filesystem sinks; inspect `concat-log` output creation and project-derived audio/video path writers.
+
+
+## Checkpoint — 2026-12-24 — LOG-FOLDER-SYMLINK-001
+
+- **Status:** `K:42-1-0-1-0` — source finding confirmed against upstream and fork pre-patch; remediation and regression tests committed; verification pending.
+- **Finding:** `LOG-FOLDER-SYMLINK-001`; symlinked log roots and log entries could redirect reads, writes, and pruning; the active log was reopened by path for cap truncation.
+- **Evidence:** upstream `jub0t/Concat@v0.2.14` blob `b11623c853bf1f719077951079a55f3240db7eac`; fork pre-patch was identical.
+- **Patch commits:** `458fcd74070dd741bc937419389ab8aafbb5b250`; regression tests `8b344c2fb6c703e1472cdf34cc25ba102d5c3619`; latest source blob `837d91758274558e930254994a2869ca62a467e6`.
+- **Completed:** final log-folder validation; linked file filtering; log-cap rewrite now uses the already-open file handle; Unix regression tests defined.
+- **Not completed:** tests/build/clippy/fmt/runtime; Windows runtime validation; parent-component and concurrent-race hardening.
+- **Next queue:** inspect Tripwire/mask-store directories, other project-derived outputs, and the remaining filesystem sink inventory.

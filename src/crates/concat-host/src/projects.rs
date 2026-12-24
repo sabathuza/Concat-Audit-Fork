@@ -930,8 +930,21 @@ fn is_device_name(name: &str) -> bool {
 pub fn clear_cache(path: &str) -> Result<usize, String> {
     let root = Path::new(path);
     let cache_dir = root.join("cache");
-    if !cache_dir.exists() {
-        return Ok(0);
+    let metadata = match std::fs::symlink_metadata(&cache_dir) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(format!("cannot inspect {}: {error}", cache_dir.display())),
+    };
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err(format!("refusing to clear cache through a non-directory or symlink: {}", cache_dir.display()));
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(format!("refusing to clear cache through a reparse point: {}", cache_dir.display()));
+        }
     }
     let referenced = referenced_paths(root);
     let (removed, empty) = sweep_dir(&cache_dir, &cache_dir, &referenced)?;
@@ -1377,6 +1390,29 @@ mod tests {
             "C:\\Temp\\.tmp1/Round trip"
         ));
         assert!(same_path("C:/Work/Film/", "c:\\work\\film"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn clear_cache_refuses_a_cache_directory_symlink() {
+        use std::os::unix::fs::symlink;
+
+        let root = scratch("clear-cache-symlink-root");
+        let outside = scratch("clear-cache-symlink-outside");
+        let victim = Path::new(&outside).join("important-project-data.bin");
+        std::fs::write(&victim, b"must remain").expect("victim");
+        symlink(&outside, Path::new(&root).join("cache")).expect("cache symlink");
+
+        let result = clear_cache(&root);
+
+        assert!(result.is_err(), "a linked cache root must be refused");
+        assert_eq!(std::fs::read(&victim).expect("victim remains"), b"must remain");
+        assert!(std::fs::symlink_metadata(Path::new(&root).join("cache"))
+            .expect("link remains")
+            .file_type()
+            .is_symlink());
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&outside);
     }
 
     #[test]

@@ -28,8 +28,8 @@ Audit status: Ongoing. This is not a security certification.
 
 ## Positive controls reverified
 
-- Android FileProvider is non-exported with URI grants and exposes only cache exports and app log directories in its path configuration.
-- Reviewed Android manifest does not declare SMS, contacts, location, or camera permissions.
+- Android FileProvider is non-exported with URI grants and exposes only cache exports and app log directories in its path configuration; this was verified against upstream v0.2.14 manifest/file_paths blobs as well as fork/main.
+- Upstream v0.2.14 Android manifest does not declare SMS, contacts, location, or camera permissions; it does declare microphone, internet, foreground service/media processing/data sync, notifications, and legacy external-storage write only through API 28.
 - Effect-pack trust chain uses an Ed25519 root key to authorize working keys, then working keys sign the index. Serial rollback checks, expiry, SHA-256 checks, restricted IDs/file names, and payload size limits were observed.
 - CI and mobile workflow actions are pinned to commit SHAs; Dependabot covers Cargo and GitHub Actions weekly. Mobile release signing secrets are injected only in the gated signing step.
 - MCP TCP JSON transport has authentication, bounded request lines, authentication deadlines, connection limits, write timeouts, and bounded outboxes.

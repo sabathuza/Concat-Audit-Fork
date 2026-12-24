@@ -263,3 +263,31 @@ fn a_project_inside_write_roots_can_be_created_opened_saved_and_closed() {
     }));
 }
 
+#[cfg(unix)]
+#[test]
+fn an_in_root_symlink_to_an_outside_project_is_refused() {
+    use std::os::unix::fs::symlink;
+
+    let (mut creator, scratch) = scratch_api();
+    let outside = new_project(&mut creator, &scratch, "SymlinkTarget");
+    answered(creator.dispatch(Request::ProjectClose {
+        path: outside.clone(),
+        save: true,
+    }));
+
+    let allowed = scratch.path().join("allowed");
+    std::fs::create_dir(&allowed).expect("allowed root");
+    let alias = allowed.join("alias");
+    symlink(&outside, &alias).expect("symlink to outside project");
+
+    let (mut restricted, _restricted_scratch) = scratch_api();
+    restricted.restrict_writes_to(vec![allowed]);
+    assert!(refused(restricted.dispatch(Request::ProjectOpen {
+        path: alias.to_string_lossy().into_owned(),
+    })));
+    assert!(
+        !Path::new(&outside).join(lock::FILE).exists(),
+        "the symlink must not create a lock in the outside target"
+    );
+}
+

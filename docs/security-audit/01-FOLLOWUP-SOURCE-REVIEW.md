@@ -636,3 +636,16 @@ Fork commits: `57ca33e00cb2c49876a59e603e76c81f04525b2c` validates the directory
 
 
 ENHANCE follow-up: commit `b3ab0a6ceaba6d78142371268e6024ba37212b00` releases the reservation handle as soon as FFmpeg has opened the partial video output, before encoding and final rename. Latest `enhance.rs` blob `6c82a62a4374553300039335bea2675a18245e7e`. No tests/build/format/runtime run; concurrent path replacement remains possible.
+
+
+## 45. PROXY-CACHE-SYMLINK-001 — proxy outputs and sweep
+
+Upstream `jub0t/Concat@v0.2.14` `proxy.rs` blob `b7a26bd6ee7909bba90bfd5168bbab9f71ba0a49` and fork pre-patch blob `0d7af8c1bb523384d6963d58dee3d8a53e690863` show predictable `part.mp4` passed to FFmpeg without exclusive reservation, unvalidated `cache/proxy` traversal during sweep, and `is_file()` cache-hit checks that followed symlinks. Fork commits `7c662b238013db19391b4254271ba4f2f42582a7` (source) and `61fc3bef561cee8eb04827dc949c2f4f1b3377ca` (Unix regression tests); latest blob `7d1783a59ea39b5e925aa17655b8798b556740bd`. FFmpeg reopens the reserved path, so concurrent replacement remains open; tests/build/runtime not run.
+
+## 46. REVERSE-CACHE-SYMLINK-001 — reverse audio/video/segment outputs
+
+Upstream `jub0t/Concat@v0.2.14` `reverse.rs` blob `92dfad2ac225d89e16e10ece2dbe9f3bd7c7b255` and fork pre-patch blob `ae4555bb468f2fd4ab904d74089fbb2d0432fb25` show deterministic partial audio/video/mux/segment paths passed to writers without exclusive reservation and `is_file()` cache-hit checks. Fork commits `5b56692d9f70dc03a2c8cfa805317df44bb63888` (source) and `f756175d954d65dacba5ca7a7a5a2e8a51dcba2d` (Unix regression tests); latest blob `2f5d397c714bef5ea5d818e0203b99c8492ac602`. Writers reopen reserved paths, so concurrent replacement remains open; tests/build/runtime not run.
+
+## 47. PLAYBACK-PCM-CACHE-SYMLINK-001 — decoded audio cache
+
+Upstream `jub0t/Concat@v0.2.14` `playback.rs` blob `68109026949037ac22880ae600c257001e3ccee2` matches fork pre-patch. `decode()` followed symlink cache hits and wrote predictable `{key}.wav.decoding` with `File::create`; `sweep_plan()` traversed cache directories and `Pcm::open()` followed final symlinks. Fork commits `603aca897ba61fe2f03db9b01145a56af01740da`, `58771a3e449c7992f0dd8b76d6ba8e8ed3af7557`, and `5065bccd5c0bdb813ea92e473c9a5d328e595c3e`; latest blob `e77234c9ba3b6a9a6196e449427c3a2a90598461`. Unique create-new temporaries and cache-chain/file checks are source-level only; tests/build/runtime not run.

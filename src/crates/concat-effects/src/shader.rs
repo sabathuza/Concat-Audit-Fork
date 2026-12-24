@@ -2043,6 +2043,36 @@ fn effect(uv: vec2<f32>) -> vec4<f32> {
         assert!(bounded.is_ok(), "{:?}", bounded.err());
     }
 
+
+    /// A syntactic break is not necessarily reachable, and a break inside
+    /// a switch exits that switch rather than its enclosing loop. These
+    /// cases must not satisfy the loop budget.
+    #[test]
+    fn unreachable_and_switch_local_breaks_do_not_bound_a_loop() {
+        let manifest = manifest("");
+        let bodies = [
+            (
+                "conditional break that is statically unreachable",
+                "fn effect(uv: vec2<f32>) -> vec4<f32> { var c = sample(uv); loop { if (false) { break; } c.r *= 0.5; } return c; }",
+            ),
+            (
+                "break_if with a constant false condition",
+                "fn effect(uv: vec2<f32>) -> vec4<f32> { var c = sample(uv); loop { c.r *= 0.5; continuing { break if false; } } return c; }",
+            ),
+            (
+                "break local to a switch",
+                "fn effect(uv: vec2<f32>) -> vec4<f32> { var c = sample(uv); loop { switch 0 { case 0: { break; } default: {} } c.r *= 0.5; } return c; }",
+            ),
+        ];
+        for (case, body) in bodies {
+            let result = Shader::compile(&manifest, body);
+            assert!(
+                result.is_err(),
+                "{case} must not convince the validator that the outer loop terminates"
+            );
+        }
+    }
+
     #[test]
     fn a_missing_field_or_a_broken_body_is_refused() {
         let manifest = manifest(

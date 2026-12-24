@@ -906,3 +906,18 @@ Committed remediation:
 Commits: 9867a60986134c6c841be953ff8c96845a0f6e03, e0afb397b37b77ad2a0179eec75d1e0ad4bc9652, c0dddfdd5f92ecf4b9cc2dcfc21174280e119903.
 
 Tests were not run. Track as MCP-EMPTY-ROOTS-001 — confirmed configuration-dependent fail-open in source; source remediation committed, pending tests. Note the default fallback is now current directory, not a global or filesystem root.
+
+### Exact upstream release v0.2.14 source verification
+
+The earlier tag-name attempt against the audit fork was not the release source. The published source tag was located in upstream repository jub0t/Concat and the following files were fetched from ref v0.2.14:
+
+- src/crates/concat-api/src/lib.rs — blob 254a43051cc189b31ae80245d660b3e0042bbdff. ProjectOpen calls projects::open()/adopt() without writable(); ProjectSave calls Session::save() without writable(); ProjectClose(save=true) reuses that save path. The MCP write-root bypass therefore exists in the exact upstream v0.2.14 source.
+- src/crates/concat-effects/src/shader.rs — blob 5fd17f045277b8ce303a4a09ac9f7c9cbe782b33. This is byte-identical to the fork/main shader blob inspected earlier. The syntactic break/break_if validation weakness is present in v0.2.14.
+- android-native/app/src/main/java/app/concat/editor/ui/editor/EditorViewModel.kt — blob 5e04f1d7bd198a2bd7f699e17e07236d00179c12. copyIn() has the same non-cleaning stream-copy behavior; the 1 MiB argument is still a buffer size, not a ceiling.
+- src/crates/concat-mcp/src/backend.rs — blob d228538fba2167e6a88904ff5a0df823e23c3c89, byte-identical to the fork/main backend inspected.
+- src/crates/concat-server/src/lib.rs — blob b9095ad49b064675974bf2a05db4db8395dfe2ea. home_root() returns an empty vector when HOME and USERPROFILE are absent; Server::start() passes the resulting empty roots into Api::restrict_writes_to(), where empty means unrestricted.
+- src/crates/concat-server/src/json.rs — blob df0878855fa97d5e905b4ab6c19e4ff3d116d9b5.
+
+Therefore MCP-WRITE-ROOTS-001, MCP-EMPTY-ROOTS-001, SHADER-LOOP-001, ANDROID-IMPORT-PARTIAL-001, ANDROID-IMPORT-SIZE-001, and the reviewed MCP TCP transport risk are attributable to upstream v0.2.14 source, subject to the same source-vs-runtime limitations. The fork fixes do not modify the upstream v0.2.14 release. HUB-HTTP-001 and pack trust-chain observations remain current fork/main only because account.rs and packs.rs are absent from the v0.2.14 tag tree.
+
+The exact upstream source was inspected; the distributed Android APK binary itself has not been independently decompiled or compared byte-for-byte to this tag.

@@ -474,9 +474,22 @@ mod tests {
         std::fs::write(&source, wav(&tone(2.0, 0.5), SAMPLE_RATE)).expect("source");
         let library = dir.join("voices");
         symlink(&outside, &library).expect("voice library symlink");
+        let external_voice_dir = outside.join("voice-entry");
+        std::fs::create_dir(&external_voice_dir).expect("external voice");
+        let external_victim = external_voice_dir.join("sample.wav");
+        std::fs::write(&external_victim, b"keep").expect("external sample");
         assert!(list(&library).is_empty());
         assert!(save(&library, "Narrator", &source, 0.0, None, None).is_err());
-        assert!(std::fs::read_dir(&outside).expect("outside").next().is_none());
+        let forged = SavedVoice {
+            id: "voice-entry".to_owned(),
+            name: "External".to_owned(),
+            picture: None,
+            description: None,
+            created: 0,
+            dir: external_voice_dir.clone(),
+        };
+        assert!(remove(&forged).is_err());
+        assert_eq!(std::fs::read(&external_victim).expect("sample remains"), b"keep");
         assert!(library.symlink_metadata().expect("link").file_type().is_symlink());
         let _ = std::fs::remove_dir_all(&dir);
     }

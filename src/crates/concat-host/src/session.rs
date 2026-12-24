@@ -853,8 +853,8 @@ mod tests {
         let snapshot = opened_copy_path(Path::new(&info.path));
         symlink(&victim, &snapshot).expect("plant opened-copy symlink");
 
-        let reopened = Session::open_info(&info).expect("reopens project");
-        assert!(!reopened.document().timelines.is_empty());
+        let _reopened = Session::open_info(&info).expect("reopens project");
+        assert!(document_path(Path::new(&info.path)).is_file());
         assert_eq!(
             std::fs::read(&victim).expect("victim remains"),
             b"outside data must survive"

@@ -771,3 +771,55 @@ This correction supersedes any implication that current-main `account.rs`/`packs
 3. Decide whether size limits should be user-configurable or based on available storage and media support; buffer size must not be mistaken for a size cap.
 4. Design a reference-aware media library/storage manager before garbage collection or project-delete cleanup.
 5. Continue Naga loop-break target analysis and bundled shader compatibility inventory.
+
+
+## Expanded security review — 2026-12-24 (WIB)
+
+### New confirmed observations
+
+1. **MCP TCP transport (`MCP-TCP-CLEAR-001`) — confirmed configuration-dependent risk.** `concat-mcp/src/backend.rs` reads `CONCAT_API_ADDRESS` + `CONCAT_API_TOKEN` and connects to the window server over TCP. `concat-server` uses plain `TcpListener`/`TcpStream`; no TLS is present. The server generates a random 128-bit token if none is configured and authenticates connections, but authentication does not encrypt the traffic. `docs/MCP.md` documents reaching a server elsewhere without an adjacent warning to use an encrypted tunnel. Keep remote TCP behind SSH/VPN; loopback is the safe local default. No packet capture/runtime test was performed.
+
+2. **MCP read roots (`MCP-READ-ROOTS-001`) — confirmed scope limitation.** `Api::restrict_writes_to()` and `writable()` constrain write paths only. Source comments explicitly say reads are not confined. `ProjectOpen` and `MediaProbe` do not invoke the write-root check. A valid MCP/API caller can therefore request reads/probes outside the configured write roots. This is a trust-boundary limitation, not automatically an exploitable remote vulnerability; impact depends on who can reach/authenticate to the server. Consider explicit read roots or document that clients have the user's local read privileges.
+
+3. **MCP root TOCTOU (`MCP-ROOTS-TOCTOU-001`) — hypothesis only.** The path check resolves the deepest existing ancestor before the later write. A concurrent local actor might replace a path component between check and use. No race test was performed; do not call it confirmed.
+
+4. **Pack trust chain — positive controls reverified on current fork/main.** Ed25519 root-to-working-key and working-key-to-index signatures, domain-separation context strings, serial anti-rollback, expiry, bounded index/pack/package/file sizes, restricted IDs/filenames, SHA-256 checks, manifest ID matching, and staged writes were inspected. The custom `CONCAT_HUB` override still accepts HTTP; bearer tokens are sent in Authorization headers and pack sync allows HTTP when that base is HTTP. This is the already-recorded configuration-dependent cleartext issue, not a separate finding. These files are not in the v0.2.14 tag tree.
+
+5. **Android FileProvider — positive control.** `FileProvider` is non-exported with URI grants. `file_paths.xml` exposes only `cache/exports/` and `files/app.concat.editor/logs/`, not broad filesystem roots. The app manifest does not declare SMS, contacts, location, or camera permissions. Base manifest has no explicit cleartext/network-security attribute; merged manifest/runtime behavior remains unverified.
+
+6. **CI hardening.** Inspected CI and mobile workflow files do not declare a top-level least-privilege `permissions:` block. Effective token rights depend on repository/organization settings. Release publish separately requests `contents: write`. Mobile signing secrets are injected only in the signing step gated by `inputs.sign && matrix.ship`; this is a positive separation control. No workflow success result for the latest audit-doc commit was confirmed.
+
+### Source evidence reviewed this pass
+- `src/crates/concat-mcp/src/backend.rs` blob `d228538fba2167e6a88904ff5a0df823e23c3c89`
+- `src/crates/concat-server/src/lib.rs` blob `859757949341a38e76a515a9095bdec4626a9f77`
+- `src/crates/concat-server/src/json.rs` blob `a85f78ad0e091bfd39ebec9702e6e5341ee74e6b`
+- `src/crates/concat-api/src/lib.rs` blob `8e648912e5471144a11459d2cdcdc1a54512bfb7`
+- `src/crates/concat-host/src/packs/index.rs` blob `30312d687ffb1a9ad765ae99c509c54ba9e7dad3`
+- `src/crates/concat-host/src/packs.rs` blob `7b2c41c562e41e73919edb6bb73e4a1fd5e8b9ef`
+- `src/crates/concat-host/src/account.rs` blob `f474b3a1b4fb2260bf72fdabfc55aa6423c621de`
+- `android-native/app/src/main/AndroidManifest.xml` blob `d8908deca426b0fdea4bf29464be474bb3070a50`
+- `android-native/app/src/main/res/xml/file_paths.xml` blob `96df817113727e18bf9ba2e25a754e15880d11df`
+- `android-native/app/src/main/java/app/concat/editor/ui/editor/EditorViewModel.kt` blob `99bb9ac27a58081e935d4da09f2f7b9948f4a6f2`
+- `android-native/app/src/main/java/app/concat/editor/ui/projects/ProjectsScreen.kt` blob `10c966382017dbe822c9bb97892b9b86faa5d6a3`
+
+Detailed analysis: `docs/security-audit/01-FOLLOWUP-SOURCE-REVIEW.md` (updated in this session).
+
+### Status and scope discipline
+- `SHADER-LOOP-001`: confirmed static validation weakness on current fork/main; GPU hang/DoS impact not runtime reproduced.
+- `ANDROID-IMPORT-PARTIAL-001`: confirmed source-level partial-file cleanup gap; runtime failure injection not performed.
+- `ANDROID-IMPORT-SIZE-001`: open resource-boundary concern; 1 MiB is a buffer size, not a cap.
+- `MCP-TCP-CLEAR-001`: confirmed configuration-dependent cleartext transport exposure.
+- `MCP-READ-ROOTS-001`: confirmed read-root limitation; exploitability depends on caller trust/reachability.
+- `MCP-ROOTS-TOCTOU-001`: unconfirmed hypothesis only.
+- Account/pack findings and the newly reviewed Android files are current fork/main evidence, not v0.2.14 tag evidence unless separately matched against that tag's tree.
+
+### Next work queue (priority order)
+1. Design and test shader-loop validation that distinguishes loop exits from switch breaks and proves all reachable paths terminate; inventory shipped WGSL loops first.
+2. Add Android `copyIn` failure/cancellation cleanup tests and design reference-aware media retention; do not add blind deletion.
+3. Trace every MCP/API path-taking read and write operation; decide whether to add read-root confinement and document the trust model.
+4. Document/enforce loopback-only TCP by default and require SSH/VPN for remote API use; consider refusing non-loopback binds without an explicit secure-transport acknowledgement.
+5. Revisit `CONCAT_HUB` HTTP override: make HTTPS the default and require an explicit unsafe opt-in for local test servers, with tests ensuring bearer tokens are never sent over untrusted HTTP.
+6. Inspect actual merged Android manifest and runtime cleartext policy; perform FileProvider grant/URI tests on API 30 and 35.
+7. Add explicit least-privilege GitHub Actions permissions after enumerating all workflow token operations; add a dependency vulnerability scanner with documented exceptions.
+8. Continue exact v0.2.14 tag-specific source tracing separately from current fork/main review.
+9. Run focused Rust/Kotlin tests and CI; no patch, build, runtime test, or PR was produced in this pass.

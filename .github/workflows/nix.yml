@@ -5,6 +5,10 @@ name: Nix
 # repository's and is refreshed by hand - `nix flake lock`, committed under
 # the author's own name - so the job builds exactly what is checked in and
 # fails, saying so, when the lock has fallen behind the flake.
+# Default token scope is read-only; the model publisher opts into write explicitly.
+permissions:
+  contents: read
+
 on:
   push:
     branches: [main]

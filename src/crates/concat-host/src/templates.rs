@@ -406,8 +406,12 @@ fn copy_assets(from: &Path, to: &Path) -> Result<(), String> {
     std::fs::create_dir(to)
         .map_err(|error| format!("could not create {}: {error}", to.display()))?;
     for entry in entries {
-        let entry = entry.map_err(|error| format!("could not list {}: {error}", from.display()))?;
-        if entry.file_type().map_err(|error| format!("could not inspect {}: {error}", entry.path().display()))?.is_file() {
+        let entry =
+            entry.map_err(|error| format!("could not list {}: {error}", from.display()))?;
+        let file_type = entry
+            .file_type()
+            .map_err(|error| format!("could not inspect {}: {error}", entry.path().display()))?;
+        if file_type.is_file() {
             let source = entry.path();
             let destination = to.join(entry.file_name());
             let mut input = std::fs::File::open(&source)
@@ -527,6 +531,24 @@ mod tests {
                 .file_type()
                 .is_symlink()
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn copying_assets_skips_symlinked_source_files() {
+        use std::os::unix::fs::symlink;
+
+        let scratch = tempfile::tempdir().expect("scratch");
+        let source = scratch.path().join("source");
+        let outside = scratch.path().join("outside.bin");
+        let destination = scratch.path().join("project-assets");
+        std::fs::create_dir_all(&source).expect("source");
+        std::fs::write(&outside, b"private external bytes").expect("outside file");
+        symlink(&outside, source.join("asset.bin")).expect("source symlink");
+
+        copy_assets(&source, &destination).expect("copies only regular assets");
+        assert!(!destination.join("asset.bin").exists());
+        assert_eq!(std::fs::read(&outside).expect("outside remains"), b"private external bytes");
     }
 
     #[test]

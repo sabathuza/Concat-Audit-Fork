@@ -534,7 +534,7 @@ pub fn fetch_sound(
     ensure_sound_cache_directory(&dir).map_err(Halt::Failed)?;
     let target = cached_file(dirs, sound);
     match std::fs::symlink_metadata(&target) {
-        Ok(metadata) if is_regular_file(&target) => {
+        Ok(_) if is_regular_file(&target) => {
             if crate::models::verify(&target, &sound.sha256).is_ok() {
                 return Ok(target);
             }

@@ -65,8 +65,14 @@ internal fun copyToMediaDirectory(
 }
 
 /**
- * Keeps a copied file only when the operation has successfully adopted it.
- * On failure or cancellation, removes only this newly-created file.
+ * Keeps a copied file after successful adoption. A non-cancellation failure
+ * means the caller received a definitive rejection, so the unadopted copy is
+ * removed. Cancellation is different: a synchronous native request may have
+ * committed before withContext discards its result on dispatcher handoff.
+ * In that ambiguous case preserve the file rather than leave a project
+ * referencing a file that cleanup just deleted. This can leave an orphan
+ * copy when cancellation happened before the native commit; that is safer
+ * than deleting a file whose adoption may already have committed.
  */
 internal suspend fun <T> withFileCleanupOnFailure(
     file: File,
@@ -75,8 +81,10 @@ internal suspend fun <T> withFileCleanupOnFailure(
     return try {
         action(file)
     } catch (error: Throwable) {
-        if (!file.delete() && file.exists()) {
-            error.addSuppressed(IOException("Could not remove unadopted media import: ${file.absolutePath}"))
+        if (error !is kotlinx.coroutines.CancellationException) {
+            if (!file.delete() && file.exists()) {
+                error.addSuppressed(IOException("Could not remove unadopted media import: ${file.absolutePath}"))
+            }
         }
         throw error
     }

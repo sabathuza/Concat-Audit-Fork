@@ -394,8 +394,9 @@ pub fn package_from_manifest(
     };
     let file = text("file")?;
     // The name goes into a path under the app's own folder, and comes off
-    // the network: a name with a folder in it is refused, not honoured.
-    if file.is_empty() || file.starts_with('.') || file.contains(['/', '\\']) {
+    // the network: separators, drive prefixes (including drive-relative
+    // paths such as D:package.exe), ADS syntax, and dot names are refused.
+    if file.is_empty() || file.starts_with('.') || file.contains(['/', '\\', ':']) {
         return Err(format!(
             "the manifest names the package {file:?}, which is not a file name"
         ));
@@ -843,6 +844,21 @@ mod tests {
         // A file name with a folder in it is not a file name.
         let evil = package_from_manifest(MANIFEST, "linux", "x86_64", PackageKind::Deb)
             .expect_err("refused");
+        assert!(evil.contains("not a file name"), "{evil}");
+
+        // On Windows, a drive-relative path such as D:evil.exe can escape
+        // the updates folder even though it contains no slash or backslash.
+        let drive_relative = MANIFEST.replace(
+            "Concat-0.2.6-windows-aarch64-setup.exe",
+            "D:evil.exe",
+        );
+        let evil = package_from_manifest(
+            &drive_relative,
+            "windows",
+            "aarch64",
+            PackageKind::Setup,
+        )
+        .expect_err("a drive-relative package path must be refused");
         assert!(evil.contains("not a file name"), "{evil}");
     }
 

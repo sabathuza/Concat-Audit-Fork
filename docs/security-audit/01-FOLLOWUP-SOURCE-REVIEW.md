@@ -233,3 +233,19 @@ Test-only changes were committed:
 The shader test is grounded in the observed implementation: breaks() recursively descends into Switch case bodies, although a WGSL break there terminates the switch rather than its enclosing loop. It also accepts a constant-false conditional break as a syntactic exit. The test deliberately asserts refusal; a robust fix must preserve valid bounded loops.
 
 **Important limitations:** Neither test suite was run in this session. They are regression tests only, not a patch. Their compilation and expected failure remain to be verified in a Rust build environment. No runtime exploit, Android device test, GPU hang, or application behavior was reproduced. The two commits are d9b89e394060a505426817a17af34ee98b3256aa and dcaf71f6d8dfcd9c5e54c5864d9b2a1c31c5131f.
+
+## 14. Android media import: partial-copy cleanup remediation (current fork/main)
+
+The previous source review found that EditorViewModel.copyIn() created a target in app-private media storage and streamed into it without deleting it if the copy failed. A narrow fix is now committed:
+
+- copyIn() opens the provider stream and delegates to copyToMediaDirectory().
+- The helper sanitizes the display-name suffix, creates a unique temp file in the media directory, copies with the existing 1 MiB buffer, and deletes only that new file if the copy or resource closing throws.
+- Unique temp creation also avoids collisions between repeated picks with identical names; it does not remove or overwrite older imported files.
+- A local JVM test injects an IOException after partial bytes and checks that the directory is empty; a second test checks same-name picks yield distinct files.
+
+Commits: 72e0f8fb48f31f6861d405e22baf50379b855770 (integration), 5a249d87129e481b0a54d50b8d41c7a662ca6754 (helper), 6691ae353d5802a2289e7345b57d5e0989595d94 (JUnit dependency), 255a55df6cf4eb2e14d841854b883cee3e787573 (tests).
+
+Limitations:
+- Tests were not run; GitHub reported no push workflow runs and no combined status checks for the test commit during this pass.
+- This is not a runtime Android reproduction. It is a source fix plus unexecuted unit tests.
+- If the copy succeeds but the subsequent API import/replace operation fails, the complete copied file may still remain unreferenced. Reference-aware cleanup is needed before addressing that lifecycle separately; do not delete media by filename or age.

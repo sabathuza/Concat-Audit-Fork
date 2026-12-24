@@ -952,3 +952,12 @@ Additional changes committed after the prior checkpoint:
 Commits: e55cecd30eb4a522d853ebccab3593c291cdd624, eb77def4f3627ed6bbd5e082db1afd1f7b38eaad, 227e4f2cc139dc7cc103a789c0680d2dfcbdd723, 586fed8aff03cbb88dbbdf1a2b47e2310ee1cf18, ee3e1f5a42a1caa57a76d20fed084aada1a2c767, b615d794f6749904f96f9debee62590d3d70f89b, 186298c02ac3863270f7082ef28f1e071b5f3d14, c22ece43f880cc80ab105be0345e1130c7c44604, 2904236880fb273e14a5d3d9171cca537bd5eb87.
 
 No Rust or Android tests have been executed yet. Check actual GitHub workflow runs and logs before marking any fix verified.
+
+### Full GitHub Actions workflow inventory and run status
+
+The repository workflow directory contains seven workflows: build-app.yml, ci.yml, mobile.yml, models.yml, nix.yml, release.yml, and terms.yml. Least-privilege defaults are now:
+- `contents: read` at workflow level for CI, mobile, release, build-app, models, and Nix.
+- models mirror job retains its explicit `contents: write`; release publish retains its explicit `contents: write`.
+- terms workflow remains top-level `permissions: {}` and grants narrow job-level permissions only where required.
+
+GitHub workflow metadata reports all seven workflows as active. However, the Actions runs endpoint returned `total_count: 0` at the time checked. Therefore none of the committed changes has a recorded CI run in this repository yet. Do not claim Rust, Kotlin, build, or emulator tests passed.

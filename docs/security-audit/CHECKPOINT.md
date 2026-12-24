@@ -264,3 +264,49 @@ This correction supersedes any implication that current-main `account.rs`/`packs
 5. Inspect Android import URI persistence, FileProvider and exported component behavior end to end.
 6. Check repository branch/tag protection and Actions settings; confirm effective default GITHUB_TOKEN permissions.
 7. Validate and test the HTTPS-only Hub patch before opening a PR.
+
+
+## Additional review — MCP defaults and credential/network details
+
+### MCP launch mode and default exposure
+- Files reviewed:
+  - src/crates/concat/src/main.rs (blob 0d9f3e2c4f57e6f4b5a)
+  - src/crates/concat/src/launch.rs
+  - src/crates/concat-mcp/src/lib.rs
+  - src/crates/concat-mcp/src/backend.rs
+- Confirmed: `concat --mcp` serves the MCP protocol over the process's standard input/output. It does not itself open a TCP listener.
+- Default mode is `auto`: it first attempts to connect to the window's API server using the local discovery listing, then falls back to a headless API in the same process.
+- `window` mode uses the discovered/configured address; `headless` uses an in-process API and limits writes to `CONCAT_MCP_ROOTS` or the user's home directory.
+- This narrows the earlier MCP network exposure concern: the stdio MCP adapter itself is not a remote network listener by default. The separate window Automation JSON-RPC server can listen on TCP when explicitly configured; exact UI defaults and all server startup call sites still need tracing.
+- The MCP stdio protocol is therefore only reachable by the process/client to which the user configures it, subject to the OS process and filesystem permissions. Do not describe it as an internet-facing service.
+
+### Credential handling refinement
+- Confirmed in account.rs: Windows uses Windows Credential Manager generic credentials; macOS uses Keychain; Linux/Android use a config file with Unix mode 0600.
+- This confirms the earlier platform-specific storage note. Android is app-private file storage, not Android Keystore encryption.
+- `Hub::new` reads `CONCAT_HUB` and accepts either `http://` or `https://`; absent/invalid values fall back to the official HTTPS Hub.
+- Authenticated Hub requests attach a Bearer token. Since HTTP is accepted as a configured base, a user/build environment that points `CONCAT_HUB` to an untrusted HTTP endpoint can expose the token and account metadata. This is a confirmed conditional risk in the configuration interface, not a claim that the default Hub is HTTP.
+- `Hub::at(base)` is also a public constructor that takes a raw base string without enforcing HTTPS; review its call sites before considering hardening scope.
+
+### Network redirect policy
+- The network wrapper uses ureq 2.x (`src/crates/concat-host/Cargo.toml`) and creates a default AgentBuilder without explicitly setting redirect behavior.
+- The exact redirect handling for the locked ureq 2.12.1 version, including cross-origin Authorization handling and HTTPS-to-HTTP downgrade, has not been proven from source in this pass. Keep this as an open verification item; do not claim a redirect leak or downgrade vulnerability without a targeted test/source confirmation.
+
+### CI workflow permission refinement
+- The reviewed CI and mobile workflows do not declare an explicit least-privilege `permissions:` block at the workflow or job level. GitHub's effective token permissions therefore depend on repository/organization Actions settings and event type; this is a hardening recommendation, not a confirmed excessive-permission exploit.
+- Release publishing explicitly scopes `contents: write` to the publish job. Release builds inherit secrets only where reusable workflows are called; Android signing is in a separate post-build step, not in the build environment.
+- The release workflow validates tag syntax and checks that the version matches src/Cargo.toml; manual dispatch also checks out the named tag. Release is created as draft, requiring human publication.
+- Third-party Actions inspected in the workflows are pinned to full commit SHAs.
+
+## Updated findings register
+- CFG-NET-001 — Conditional: CONCAT_HUB permits HTTP; Bearer token may be sent to an untrusted plaintext endpoint. Recommended fix: require HTTPS for environment override and validate Hub::at callers.
+- NET-REDIR-001 — Open: ureq 2.12.1 redirect and Authorization behavior not yet verified.
+- MCP-EXPOSE-001 — Narrowed: MCP stdio adapter does not create a TCP listener; separate window Automation server's TCP bind defaults/call sites still open.
+- CI-PERM-001 — Hardening: CI/mobile token permissions are implicit; set explicit least privilege. No exploit confirmed.
+
+## Next queue
+1. Trace window Automation server startup/configuration to confirm default bind address and whether non-loopback is reachable through normal UI settings.
+2. Confirm ureq 2.12.1 redirect semantics for HTTPS downgrade and cross-origin Authorization; ideally add focused local HTTP test.
+3. Inspect every call site of Hub::at and decide whether HTTPS-only should be enforced there too.
+4. Continue full network call-site inventory and correlate with VirusTotal traffic.
+5. Review shader validation/resource limits and Android URI lifecycle.
+6. Implement HTTPS-only change only after writing tests and checking all compatibility expectations; run relevant cargo tests before commit.

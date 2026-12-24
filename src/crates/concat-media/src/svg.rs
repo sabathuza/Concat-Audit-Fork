@@ -288,6 +288,44 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn windows_symlink_to_image_outside_svg_directory_is_not_loaded() {
+        use std::os::windows::fs::symlink_file;
+
+        let base = std::env::temp_dir().join(format!("concat-svg-symlink-{}", std::process::id()));
+        let inner = base.join("svg");
+        std::fs::create_dir_all(&inner).unwrap();
+
+        let mut dot = resvg::tiny_skia::Pixmap::new(4, 4).unwrap();
+        dot.fill(resvg::tiny_skia::Color::from_rgba8(255, 0, 0, 255));
+        let outside = base.join("outside.png");
+        std::fs::write(&outside, dot.encode_png().unwrap()).unwrap();
+
+        let alias = inner.join("alias.png");
+        if symlink_file(&outside, &alias).is_err() {
+            let _ = std::fs::remove_dir_all(&base);
+            return; // Windows runners without symlink privilege cannot exercise this case.
+        }
+
+        let svg = inner.join("symlink.svg");
+        std::fs::write(
+            &svg,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><image width="100" height="100" href="alias.png"/></svg>"#,
+        )
+        .unwrap();
+        let drawing = readable(&svg).unwrap();
+        let pixels = resvg::tiny_skia::Pixmap::decode_png(&std::fs::read(&drawing).unwrap()).unwrap();
+        assert_eq!(
+            pixels.pixel(1920, 1920).unwrap().alpha(),
+            0,
+            "a symlink must not escape the SVG directory"
+        );
+
+        let _ = std::fs::remove_file(drawing);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     #[cfg(unix)]
     #[test]
     fn symlink_to_image_outside_svg_directory_is_not_loaded() {

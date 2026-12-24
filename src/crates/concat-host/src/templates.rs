@@ -388,10 +388,13 @@ pub fn instantiate(
         .map_err(|error| format!("could not save the new project: {error}"))?;
 
     // After the save, so the cached poster reads as fresh.
-    if bundle.join(POSTER).is_file() {
+    let poster = bundle.join(POSTER);
+    if std::fs::symlink_metadata(&poster)
+        .is_ok_and(|metadata| metadata.file_type().is_file())
+    {
         let cache = root.join("cache");
         let _ = std::fs::create_dir_all(&cache);
-        let _ = std::fs::copy(bundle.join(POSTER), cache.join("preview.jpg"));
+        let _ = std::fs::copy(&poster, cache.join("preview.jpg"));
     }
 
     Ok(project)

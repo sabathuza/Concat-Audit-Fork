@@ -1586,3 +1586,23 @@ REVERSE follow-up: `5405a2f9ad76c8d71a4c361ed6b5f8491529e8be` reserves mux outpu
 3. Reproduce or disprove verify/rename path replacement under the actual directory permissions; add a regression test if feasible.
 4. Review macOS `hdiutil` mountpoint behavior and `ditto` destination behavior with pre-planted symlink/file/directory paths; test failure rollback.
 5. Review shader loop termination issue already recorded in this checkpoint; prioritize a conditional-break adversarial test when the Rust/GPU test environment is available.
+
+
+## Updater API-boundary hardening patch — 2026-12-24 19:52 WIB
+
+- Finding candidate `UPDATE-PACKAGE-API-001` received a narrow defense-in-depth patch.
+- `valid_package_file_name()` now centralizes the existing cross-platform package-name rules and is applied both while parsing the release manifest and again at the public `download_package()` boundary. This prevents a caller that constructs the public `Package` struct directly from bypassing the manifest check and using slash/backslash/drive/ADS/dot-style path names.
+- Added regression test `downloading_a_package_rejects_path_like_names_at_the_api_boundary`, covering POSIX traversal, Windows backslash traversal, drive-relative/ADS syntax, dot-prefixed names, and asserting the destination directory remains empty.
+- Source commits:
+  - `520df2842e021926a8db811080c5d65fa6d2164f` — validation at download boundary and regression test.
+  - `459985e6f1171b2c060f7767bf48726bf3635c0d` — corrected the test case to exercise a single Windows backslash.
+- Latest `updates.rs` blob after the test correction: `4c714ce7bdeb6035ed7a58d49b7bfa309b4200f8`.
+- Status: patch and test definition are committed and source-retrieved. Rust formatting, compilation, unit test execution, and runtime behavior are **NOT VERIFIED**. Do not mark the test as passing.
+- This patch does not resolve the separate verify-then-rename race hypothesis or macOS bundle staging questions.
+
+### Updated next queue
+1. Run `cargo fmt --check` and the focused `concat-host` updater test when a functioning Rust toolchain is available; then run broader crate/workspace checks.
+2. Trace production `download_package()` and `install()` call sites to establish whether any untrusted caller constructs `Package`.
+3. Inspect `AppDirs` data-directory creation/permissions and the model verifier; assess whether a concurrent local process can replace the partial path between digest verification and rename.
+4. Review macOS `hdiutil` mountpoint and `ditto` destination semantics with pre-planted symlink/file/directory paths; verify rollback behavior.
+5. Reproduce or disprove the shader conditional-break termination gap with a regression test; GPU runtime impact remains untested.

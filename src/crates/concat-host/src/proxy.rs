@@ -62,6 +62,77 @@ pub fn size_for(width: u32, height: u32) -> (u32, u32) {
     (side(width), side(height))
 }
 
+/// Cache directories from the nearest project `cache` root through this folder.
+fn proxy_directory_chain(path: &Path) -> Vec<PathBuf> {
+    let mut chain = vec![path.to_path_buf()];
+    let mut current = path;
+    while current.file_name().and_then(|name| name.to_str()) != Some("cache") {
+        let Some(parent) = current.parent() else { break };
+        if parent == current { break; }
+        current = parent;
+        chain.push(current.to_path_buf());
+    }
+    chain.reverse();
+    chain
+}
+
+fn is_real_proxy_directory(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else { return false };
+    if !metadata.is_dir() || metadata.file_type().is_symlink() { return false; }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes() & 0x400 != 0 { return false; }
+    }
+    true
+}
+
+fn is_safe_proxy_directory(path: &Path) -> bool {
+    proxy_directory_chain(path).iter().all(|part| is_real_proxy_directory(part))
+}
+
+fn ensure_proxy_directory(path: &Path) -> Result<(), String> {
+    for part in proxy_directory_chain(path) {
+        match std::fs::symlink_metadata(&part) {
+            Ok(metadata) => {
+                if !metadata.is_dir() || metadata.file_type().is_symlink() {
+                    return Err(format!("refusing linked or non-directory proxy cache {}", part.display()));
+                }
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::MetadataExt;
+                    if metadata.file_attributes() & 0x400 != 0 {
+                        return Err(format!("refusing reparse-point proxy cache {}", part.display()));
+                    }
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::create_dir(&part).map_err(|error| format!("{}: {error}", part.display()))?;
+            }
+            Err(error) => return Err(format!("{}: {error}", part.display())),
+        }
+    }
+    Ok(())
+}
+
+fn is_regular_proxy_file(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else { return false };
+    metadata.is_file() && !metadata.file_type().is_symlink()
+}
+
+fn reserve_proxy_partial(path: &Path) -> Result<std::fs::File, String> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {
+            std::fs::remove_file(path).map_err(|error| format!("{}: {error}", path.display()))?;
+        }
+        Ok(_) => return Err(format!("refusing linked or non-file proxy partial {}", path.display())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("{}: {error}", path.display())),
+    }
+    std::fs::OpenOptions::new().write(true).create_new(true).open(path)
+        .map_err(|error| format!("could not reserve {} exclusively: {error}", path.display()))
+}
+
 /// Where the proxy of `media` lives under `project`: named by the file's
 /// path, size and modification time, and by the range it is read as,
 /// since the copy is written from the corrected picture and a correction
@@ -106,7 +177,7 @@ pub fn existing(project: &Path, media: &str, range: Option<ColorRange>) -> Optio
     [true, false]
         .into_iter()
         .filter_map(|hdr| path_for(project, media, range, hdr))
-        .find(|path| path.is_file())
+        .find(|path| path.parent().is_some_and(is_safe_proxy_directory) && is_regular_proxy_file(path))
 }
 
 /// Sees to it that `media` - `width` by `height`, read as `range` - has
@@ -128,8 +199,12 @@ pub fn ensure(
     let Some(target) = path_for(project, media, range, hdr) else {
         return false;
     };
+    let Some(folder) = target.parent() else { return false };
+    if ensure_proxy_directory(folder).is_err() {
+        return false;
+    }
     let pool = crate::scheduler().pool();
-    if target.is_file() {
+    if is_regular_proxy_file(&target) {
         if pool.proxy_of(Path::new(media)).as_deref() != Some(target.as_path()) {
             pool.adopt_proxy(Path::new(media), target);
         }
@@ -222,6 +297,9 @@ fn set_progress(media: &str, done: Option<f32>) {
 /// Returns how many files went.
 pub fn sweep(project: &Path, keep: &HashSet<PathBuf>) -> usize {
     let dir = project.join("cache").join("proxy");
+    if !is_safe_proxy_directory(&dir) {
+        return 0;
+    }
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return 0;
     };
@@ -231,7 +309,8 @@ pub fn sweep(project: &Path, keep: &HashSet<PathBuf>) -> usize {
     let mut removed = 0;
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().is_some_and(|extension| extension == "mp4")
+        if is_regular_proxy_file(&path)
+            && path.extension().is_some_and(|extension| extension == "mp4")
             && !keep.contains(&path)
             && !writing.contains(&path)
             && std::fs::remove_file(&path).is_ok()
@@ -270,10 +349,8 @@ pub fn write(
         return Err("its picture has an alpha channel, which a proxy would lose".to_owned());
     }
     let hdr = matches!(signal, Signal::Hlg | Signal::Pq);
-    if let Some(folder) = target.parent() {
-        std::fs::create_dir_all(folder)
-            .map_err(|error| format!("{}: {error}", folder.display()))?;
-    }
+    let folder = target.parent().ok_or_else(|| format!("{} has no parent", target.display()))?;
+    ensure_proxy_directory(folder)?;
     // Written beside the target under a name the muxer still knows the
     // format of, and moved into place only when whole.
     let partial = target.with_extension("part.mp4");
@@ -304,12 +381,14 @@ pub fn write(
         threads: 2,
         software_only: false,
     };
+    let reservation = reserve_proxy_partial(&partial)?;
     let mut encoder = if hdr {
         Encoder::create_hdr(&partial, width, height, rate, &encoding, signal)
     } else {
         Encoder::create(&partial, width, height, rate, &encoding)
     }
     .map_err(|error| error.to_string())?;
+    drop(reservation);
     // How many frames to expect, for the card's progress; a file whose
     // length is unknown says nothing until it is done.
     let expected = info

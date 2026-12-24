@@ -773,6 +773,43 @@ impl vision::WindowRunner for GpuWindows {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn enhancement_cache_refuses_a_symlinked_directory() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("concat-enhance-link-root-{}", std::process::id()));
+        let outside = std::env::temp_dir().join(format!("concat-enhance-link-outside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&outside);
+        std::fs::create_dir_all(&root).expect("root");
+        std::fs::create_dir_all(&outside).expect("outside");
+        let sentinel = outside.join("sentinel");
+        std::fs::write(&sentinel, b"keep").expect("sentinel");
+        let linked = root.join("cache");
+        symlink(&outside, &linked).expect("cache symlink");
+        assert!(ensure_enhance_directory(&linked).is_err());
+        assert_eq!(std::fs::read(&sentinel).expect("sentinel remains"), b"keep");
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn enhancement_partial_reservation_refuses_a_symlink_without_following_it() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("concat-enhance-link-part-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("root");
+        let victim = root.join("victim");
+        let partial = root.join("out.part.png");
+        std::fs::write(&victim, b"keep").expect("victim");
+        symlink(&victim, &partial).expect("partial symlink");
+        assert!(reserve_partial(&partial).is_err());
+        assert_eq!(std::fs::read(&victim).expect("victim remains"), b"keep");
+        assert!(std::fs::symlink_metadata(&partial).expect("link remains").file_type().is_symlink());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// A span of a file enhanced on its own: the copy is the span long, its
     /// picture starts at the span's start, and its sound is there beside
     /// it. Needs the fetched model and ffmpeg on the path.

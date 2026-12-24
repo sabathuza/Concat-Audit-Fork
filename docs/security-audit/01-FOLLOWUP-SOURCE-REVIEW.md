@@ -347,3 +347,13 @@ The previously open UI-warning trace is now resolved for current fork/main:
 - `concat-server::is_exposed()` independently classifies non-loopback addresses; the UI's warning uses its own host helper rather than calling this server helper directly.
 
 This is a positive control: the TCP listener is opt-in and loopback by default, with a visible warning for LAN/public binds. The plaintext transport risk remains if a user deliberately exposes it without an encrypted tunnel; the warning does not encrypt traffic or force a secure tunnel. Exact UI attribution to upstream v0.2.14 is not claimed in this addendum.
+
+### v0.2.14 confirmation of MCP loopback default and exposed-address warning
+
+The same positive control is present in the exact upstream release tag:
+- `src/crates/concat/src/prefs.rs`, blob `0f534b2ac13d28a53838d5e855b86c262325c808`: server defaults disabled and listens on `127.0.0.1:7420`.
+- `src/crates/concat/src/panes/settings.rs`, blob `2e951040cc20e8434f9b73305ed130441cdd7b91`: computes `server_local` using `is_loopback()`.
+- `src/crates/concat/ui/dialogs/settings.slint`, blob `da924e667f0eb2cfd74268debba036d3812e62c7`: displays the exposed-address warning and a one-click loopback reset for non-loopback hosts.
+- `src/crates/concat-server/src/lib.rs`, blob `b9095ad49b064675974bf2a05db4db8395dfe2ea`: documents that TCP has no encryption and non-loopback use belongs behind an encrypted transport.
+
+Therefore this warning/default positive control is confirmed for upstream v0.2.14 source too. The residual cleartext risk remains for deliberate non-loopback use without a tunnel; no TLS has been added to the TCP transport.

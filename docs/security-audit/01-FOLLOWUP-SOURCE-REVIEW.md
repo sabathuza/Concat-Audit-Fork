@@ -1,0 +1,119 @@
+# Concat Security Audit — Follow-up Source Review
+
+- Review date: 2026-12-24 (WIB)
+- Target repository for audit records: `sabathuza/Concat-Audit-Fork`
+- Source reviewed: upstream `jub0t/Concat`, default branch `main` at time of inspection.
+- Important scope distinction: this is a follow-up review of current upstream `main`, not proof that every observation matches release `v0.2.14`. The v0.2.14 tag resolves to commit `ef21b1520bb72fd49f6db26191f80784f0ab491f`, but the GitHub Contents fetcher did not resolve source paths when addressed by that tag commit. Re-check exact tagged files before attributing main-branch details to the APK release.
+
+## 1. Confirmed: configurable Hub accepts plaintext HTTP
+
+**Status:** CONFIRMED RISK / patch not applied.
+
+File: `src/crates/concat-host/src/account.rs`  
+Observed source blob on upstream main: `43ae04b0dbc6f3cfd9b13b95d439c497a711fe06`  
+Fork file observed: `src/crates/concat-host/src/account.rs`, blob `f474b3a1b4fb2260bf72fdabfc55aa6423c621de`.
+
+`Hub::new()` reads `CONCAT_HUB` and accepts either `http://` or `https://`. The default Hub is HTTPS. Hub requests attach an Authorization Bearer header when a token is present and use `Trust::System`.
+
+Impact: if a user/build environment points `CONCAT_HUB` at an untrusted HTTP endpoint, account tokens and account request/response contents can travel without transport encryption. This is a configuration-dependent risk, not evidence that the default official Hub uses HTTP.
+
+Recommended mitigation: accept HTTPS only for production configuration; keep local HTTP testability behind an explicitly test-only constructor or test server path. Add tests that reject HTTP and non-HTTPS schemes in the environment-based constructor while preserving localhost test fixtures via the explicit test constructor. Do not silently break the existing HTTP mock tests.
+
+No source patch was applied and no tests were run.
+
+## 2. Pack/library ingestion: substantial path and resource validation observed
+
+File: `src/crates/concat-host/src/packs.rs`  
+Observed source blob: `7b2c41c562e41e73919edb6bb73e4a1fd5e8b9ef`.
+
+Confirmed controls in the reviewed source:
+- Signed index verification is performed through `index::verify`; index/key serial rollback is rejected.
+- Pack/list response size limits: list 4 MiB; pack 32 MiB.
+- Package/file limits: 2,000 packages per pack, 8 files per package, 2 MiB per file, 4 MiB per package.
+- Package IDs and slugs use constrained lowercase/digit/hyphen forms; package IDs must be dot-separated and reject Windows device names.
+- Package file names are constrained to simple bare names ending in `.toml`, `.wgsl`, or `.cube`; path separators, traversal segments, and duplicate names are rejected by the allow-list/validation.
+- SHA-256 is checked for each file; the manifest is parsed and its effect ID must match the package ID.
+- Package files are written into a staging directory and then renamed into place; package replacement removes the previous package directory first.
+- The pack's own digest is checked against the signed index before parsing.
+
+Limitations / remaining review:
+- This is static inspection only; no adversarial filesystem/symlink tests were executed.
+- Need inspect `src/crates/concat-effects` loader and shader trial/compilation path to determine sandboxing and resource ceilings for WGSL.
+- Need inspect signed index key rotation/root trust implementation in `packs/index.rs` before rating the supply-chain trust chain complete.
+- The source comments explicitly say packs are not trusted merely because they are signed; shader trial occurs before offering them. This is a defense-in-depth control, not proof that shader execution is fully sandboxed.
+
+Current assessment: no path traversal flaw confirmed in the inspected pack filename/ID validation; continue audit of loader and shader execution.
+
+## 3. Local MCP/TCP server: opt-in listener, token gate, plaintext transport
+
+File: `src/crates/concat-server/src/lib.rs`  
+Observed source blob: `859757949341a38e76a515a9095bdec4626a9f77`.
+
+Confirmed:
+- TCP listener is created only when `Config.json` contains an address; it is not automatically created by the default `Config`.
+- Every connection authenticates with a token, including loopback connections.
+- Missing/empty configured token causes a fresh OS-random token to be minted.
+- API writes are confined to configured roots; empty roots default to the user's home directory.
+- The source explicitly documents that TCP transport has no encryption and that non-loopback binds belong behind a transport that provides encryption.
+- The source exposes `is_exposed(address)` to identify non-loopback binds.
+
+Risk classification: a deliberately configured non-loopback TCP listener exposes the token and API traffic to network observation/modification unless protected by a separate encrypted tunnel/proxy. Token authentication does not encrypt traffic. No evidence in this inspection establishes that the Android app enables a non-loopback listener by default.
+
+Follow-up: trace every UI/CLI/config call site that sets `Config.json`; verify non-loopback warning and default bind behavior in the actual shipped Android/desktop entry points.
+
+## 4. Discovery file: owner-only mode and atomic replacement observed
+
+File: `src/crates/concat-server/src/discovery.rs`  
+Observed source blob: `aba0c6abf1d9a954f7befd2d6e1dfdfd931d30d4`.
+
+Confirmed:
+- Writes a staging file beside the target and renames it over the listing.
+- On Unix, opens and resets permissions to `0600`.
+- Flushes file contents with `sync_all` before rename.
+- Listing includes the address and token, so owner-only permissions are an important control.
+- Removal checks PID before deleting a listing belonging to another running process.
+
+Limitations: this is source-level confirmation; runtime permissions and behavior on each platform were not tested.
+
+## 5. CI and dependency supply-chain controls
+
+Files:
+- `.github/workflows/ci.yml`, blob `1a2e594a49bfc1175c7de5dddddf12d5fa2f013a`
+- `.github/workflows/mobile.yml`, blob `675d25a2a0d4afce854fdec913800bf2b4790859`
+- `.github/workflows/release.yml`, blob `5f2d3d337dc01adfc1654400fcf8f3655ef1d542`
+- `.github/dependabot.yml`, blob `f66b9337dfe5487016d092f289e479791fa68b2a`
+- `scripts/ci/deps.lock`, blob `6f122941d37e47236c574a632f72122dc83ed195`
+
+Additional confirmed controls:
+- Workflow actions are pinned to full commit SHAs in the inspected CI/mobile/release workflows.
+- Dependabot is configured for weekly GitHub Actions and Cargo updates.
+- Prebuilt CI libraries are pinned by SHA-256 in `scripts/ci/deps.lock`; fetch script verifies the digest before use.
+- Mobile workflow comments/configuration describe ARM64 release build plus x86_64 emulator smoke testing on Android API 30 and 35.
+- Release workflow waits for CI/build/mobile jobs before publishing; release publish job explicitly grants `contents: write`.
+- Release artifacts are initially created as drafts for human review.
+
+Gap:
+- The inspected `ci.yml` does not declare an explicit top-level least-privilege `permissions:` block. Effective token permissions may therefore depend on repository/organization Actions settings and GitHub defaults. This is a hardening opportunity, not by itself proof of exploitable token access.
+- No explicit `cargo audit`, `cargo deny`, or OSV scanner step was identified in the inspected CI workflow. This finding is limited to that workflow; it does not prove no scanner exists in any external service or other script.
+- Dependabot's comments explicitly exclude prebuilt libraries in `scripts/ci/deps.lock` and the Rust toolchain from automatic update coverage; these require manual review.
+
+Recommendation: set explicit minimal workflow permissions (for example, read-only contents for test jobs, with any required job-specific write scopes isolated), and add a scheduled dependency vulnerability scan with a documented policy for advisories and exceptions.
+
+## 6. Repository comparison note
+
+The fork's `src/crates/concat-host/src/packs.rs` and `src/crates/concat-server/src/lib.rs` had the same blob SHAs as upstream main during this inspection, so those exact files were byte-identical at the time checked. The fork's `account.rs` blob SHA differed from upstream main; its Hub constructor was inspected and also accepts both HTTP and HTTPS. Do not assume all fork files are identical to upstream.
+
+## 7. Next work queue
+
+1. Resolve and inspect exact v0.2.14 source files using the tag's commit/tree API; compare them with current upstream main and the fork.
+2. Trace every caller that configures the MCP TCP bind; verify actual defaults and exposure warning.
+3. Inspect `packs/index.rs` root keys, signature algorithm, key rotation, expiry, and rollback tests.
+4. Inspect effect package loader, WGSL validation/compilation, runtime resource limits, and recall enforcement.
+5. Review all network call sites for outbound project/media content; distinguish metadata/model/effect downloads from uploads.
+6. Review CI token permissions and propose least-privilege changes separately; do not change workflow permissions without checking all required write steps.
+7. Validate the HTTPS-only patch against exact fork source and tests before applying it.
+8. Run or obtain CI/test results for the fork's proposed changes before calling any patch complete.
+
+## Evidence and confidence
+
+All items above are static source observations from GitHub file contents at the recorded blob SHAs. They are not dynamic test results, a full independent build, or proof of absence of other vulnerabilities. This follow-up is deliberately separated from the v0.2.14 APK assessment where current-main code could differ.

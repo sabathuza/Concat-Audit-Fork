@@ -1939,3 +1939,12 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 ### Scope and test status
 - These desktop observations are from the current fork `main` source tree. Do not backdate them to upstream APK v0.2.14 unless exact-tag source is independently checked.
 - No patch applied; no compilation, unit tests, desktop runtime, Wayland compositor test, SVG exploit reproduction, or export disclosure test performed.
+
+
+## Wayland URI-list and desktop import batch limits — 2026-12-24 (WIB)
+
+- Rechecked `src/crates/concat/src/wayland_drop.rs::receive()` and `paths_in()`: `receive()` copies every 4 KiB read into `Vec<u8>` until EOF or a `poll()` call returns <= 0. `SOURCE_MS = 2000` is supplied anew on each `poll()`, so it is an inactivity timeout per wait, not a cumulative deadline. Continuous data arriving within each wait can keep the operation alive and grow memory without a total byte ceiling.
+- `paths_in()` then allocates a `Vec<PathBuf>` from every non-empty `file:` URI line; no URI count, line length, or decoded path length cap is present. Existing unit tests cover normal file URIs and malformed percent escapes only, not oversized lists, large counts, or slow continuous writers.
+- `src/crates/concat/src/lib.rs` forwards Wayland dropped paths to the same `MediaMsg::Import` route. `src/crates/concat/src/panes/media_bin.rs` iterates the full path vector and collects one probe result per path without a batch-count limit. The native desktop `DropHandler.pending` also accumulates dropped paths before dispatch. This is a local drag/drop resource-exhaustion hardening area; it requires a local drop/provider interaction, and no memory exhaustion or hang was reproduced.
+- Classification remains **LOCAL USER-MEDIATED RESOURCE-EXHAUSTION / HARDENING CANDIDATE**, not a confirmed exploitable vulnerability. The clearest missing controls are a cumulative URI-list byte cap, maximum URI count and per-path length, one absolute receive deadline, and a maximum imported-file batch size. Rejection should be explicit and avoid partially importing an oversized batch.
+- No source patch, unit test execution, Wayland compositor reproduction, desktop runtime test, or build was performed.

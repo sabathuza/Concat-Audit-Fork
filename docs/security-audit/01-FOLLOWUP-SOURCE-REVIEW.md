@@ -589,3 +589,6 @@ TITLE-CACHE test correction: commit `0193fd6b2aef9f593df856724111a729dbf88e41` r
 Compared upstream `jub0t/Concat@v0.2.14` `templates.rs` blob `c981f9538a191b97034639aa67edc791b018ebf9` and fork pre-patch blob `5ffa12b551ee332496ae65c36ae0fff92b542a7e`. The prior fork patch protected a bundle's final directory but did not validate the parent library `config/templates`. Save/list/delete therefore followed a symlinked library root and treated the external target as the app's template library. A local actor able to plant that final-component symlink could redirect save and cause list/delete operations to operate on external template content.
 
 Fork commits `26dada310d222c71998d1c4ce318d353dc20e78e` and `8a57be5ce6bdeead599201eba1dcf6c7017f434c` add root validation to save/list/delete and a Unix regression test. Latest source blob `bf8e6afb3b42e6b3878085cfe283c3bce8b9ed87`. The test is unexecuted; parent-component symlinks and TOCTOU remain limitations.
+
+
+Formatting-only follow-up: `titles.rs` now at blob `0d9c7431e2e9ee905ef2b6d35b1333f867e80b46` (commit `03f2244bbfb767b6f7ca31bade0900fa9d889fb6`); `templates.rs` at blob `d9e96c9d37fb8fbf11699f26b8c6926bdc07b967` (commit `ef9c26588c60ccc3862b7e12c507c67cf16926cd`). Semantics unchanged; no formatter or tests executed.

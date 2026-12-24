@@ -7,7 +7,6 @@
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use concat_core::frame::{Frame, Signal};
 use concat_core::time::Rational;
@@ -368,10 +367,7 @@ pub fn peaks(
     // Best-effort, like every artwork write: a failed cache write only
     // means decoding again next launch.
     if let Some(file) = &cached {
-        if let Some(parent) = file.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let _ = std::fs::write(file, peaks.encode());
+        let _ = projects::write_bytes_whole(file, &peaks.encode());
     }
     Ok(peaks)
 }
@@ -420,11 +416,51 @@ pub fn artwork_file(project: &str, key: &str) -> Result<PathBuf, String> {
     }
     let root = Path::new(project);
     // A real project, not merely a directory: the manifest is what makes a
-    // folder ours to write a `cache/` into.
+    // folder ours to write a `cache/` into. Never accept a cache symlink:
+    // artwork and waveform writes must stay in this project.
     if !projects::is_project(root) {
         return Err(format!("{project} is not a project folder"));
     }
-    Ok(root.join("cache").join(key))
+    let cache = root.join("cache");
+    match std::fs::symlink_metadata(&cache) {
+        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+                if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                    return Err(format!("refusing symlinked artwork cache {}", cache.display()));
+                }
+            }
+        }
+        Ok(_) => return Err(format!("refusing non-directory artwork cache {}", cache.display())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::create_dir(&cache)
+                .or_else(|create| {
+                    if create.kind() == std::io::ErrorKind::AlreadyExists {
+                        Ok(())
+                    } else {
+                        Err(create)
+                    }
+                })
+                .map_err(|error| format!("could not create artwork cache {}: {error}", cache.display()))?;
+            let metadata = std::fs::symlink_metadata(&cache)
+                .map_err(|error| format!("could not inspect artwork cache {}: {error}", cache.display()))?;
+            if !metadata.is_dir() || metadata.file_type().is_symlink() {
+                return Err(format!("refusing non-directory artwork cache {}", cache.display()));
+            }
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+                if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                    return Err(format!("refusing symlinked artwork cache {}", cache.display()));
+                }
+            }
+        }
+        Err(error) => return Err(format!("could not inspect artwork cache {}: {error}", cache.display())),
+    }
+    Ok(cache.join(key))
 }
 
 /// Returns one cached artwork file, or an error the caller treats as a miss.
@@ -433,28 +469,12 @@ pub fn read_artwork(project: &str, key: &str) -> Result<Vec<u8>, String> {
     std::fs::read(&file).map_err(|error| format!("no cached artwork {key}: {error}"))
 }
 
-/// Sequence number for temporary artwork files so concurrent writes never collide.
-static PARTIAL_SEQ: AtomicU64 = AtomicU64::new(0);
-
 /// Stores one artwork file in the project's cache. Best-effort in spirit: a
 /// failed write only means regenerating next launch.
 pub fn write_artwork(project: &str, key: &str, bytes: &[u8]) -> Result<(), String> {
     let file = artwork_file(project, key)?;
-    if let Some(parent) = file.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
-    }
-    let seq = PARTIAL_SEQ.fetch_add(1, Ordering::Relaxed);
-    let partial = file.with_file_name(format!(".{key}.{}.{seq}.part", std::process::id()));
-    if let Err(error) = std::fs::write(&partial, bytes) {
-        let _ = std::fs::remove_file(&partial);
-        return Err(format!("could not write {key}: {error}"));
-    }
-    if let Err(error) = std::fs::rename(&partial, &file) {
-        let _ = std::fs::remove_file(&partial);
-        return Err(format!("could not write {key}: {error}"));
-    }
-    Ok(())
+    projects::write_bytes_whole(&file, bytes)
+        .map_err(|error| format!("could not write {key}: {error}"))
 }
 
 /// A file with this many frames or fewer gets its filmstrip from one pass
@@ -1232,6 +1252,28 @@ mod tests {
             b"jpeg"
         );
         let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn artwork_cache_refuses_a_symlinked_cache_directory() {
+        use std::os::unix::fs::symlink;
+
+        let scratch = tempfile::tempdir().expect("scratch");
+        let project = scratch.path().join("project");
+        let outside = scratch.path().join("outside");
+        std::fs::create_dir(&project).expect("project");
+        std::fs::create_dir(&outside).expect("outside");
+        std::fs::write(project.join("concat.json"), b"{}").expect("manifest");
+        let victim = outside.join("victim.bin");
+        std::fs::write(&victim, b"keep").expect("victim");
+        symlink(&outside, project.join("cache")).expect("cache symlink");
+
+        let root = project.to_string_lossy().into_owned();
+        assert!(artwork_file(&root, "poster.jpg").is_err());
+        assert!(write_artwork(&root, "poster.jpg", b"overwrite").is_err());
+        assert_eq!(std::fs::read(&victim).expect("victim remains"), b"keep");
+        assert!(project.join("cache").symlink_metadata().expect("link").file_type().is_symlink());
     }
 
     #[test]

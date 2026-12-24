@@ -86,7 +86,7 @@ jobs:
           owner="${REPO%/*}"
           name="${REPO#*/}"
           count=$(gh api graphql \
-            -f query='query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { commits { totalCount } } } }' \
+            -f query='query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { commits(first: 1) { totalCount } } } }' \
             -f owner="$owner" \
             -f name="$name" \
             -F number="$PR" \

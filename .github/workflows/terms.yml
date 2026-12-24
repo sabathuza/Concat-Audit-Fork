@@ -73,6 +73,36 @@ jobs:
               gh pr comment "$PR" --repo "$REPO" --body-file reply.md
               ;;
           esac
+      # The pinned v2.6.1 bundle fetches commits(first: 100) but does not
+      # follow the returned pageInfo cursor. Refuse larger pull requests so
+      # a contributor after the first page cannot bypass the CLA check.
+      - name: Refuse incomplete CLA pagination
+        if: steps.sentence.outcome == 'skipped' || steps.sentence.outputs.counts == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number || github.event.issue.number }}
+        run: |
+          owner="${REPO%/*}"
+          name="${REPO#*/}"
+          count=$(gh api graphql \
+            -f query='query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { commits { totalCount } } } }' \
+            -f owner="$owner" \
+            -f name="$name" \
+            -F number="$PR" \
+            --jq '.data.repository.pullRequest.commits.totalCount')
+          case "$count" in
+            ''|*[!0-9]*)
+              echo "::error::Could not determine the complete pull request commit count; refusing the CLA check."
+              exit 1
+              ;;
+          esac
+          if [ "$count" -gt 100 ]; then
+            echo "::error::The pinned CLA action only checks the first 100 commits. Reduce this pull request to 100 commits or fewer, or arrange a manual complete CLA review."
+            exit 1
+          fi
+          echo "The CLA action's 100-commit page covers all $count commits."
+
       - if: steps.sentence.outcome == 'skipped' || steps.sentence.outputs.counts == 'true'
         uses: contributor-assistant/github-action@ca4a40a7d1004f18d9960b404b97e5f30a505a08 # v2.6.1
         env:

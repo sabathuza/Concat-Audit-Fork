@@ -280,16 +280,15 @@ impl Enhancers {
         request: &EnhanceRequest,
         progress: &mut dyn FnMut(Progress),
     ) -> Result<PathBuf, Halt> {
-        if request.target.is_file() {
+        if let Some(folder) = request.target.parent() {
+            ensure_enhance_directory(folder)?;
+        }
+        if is_regular_enhance_file(&request.target) {
             return Ok(request.target.clone());
         }
         let job = self.gate.begin("enhance")?;
         let cancel = job.cancel_handle();
         let enhancer = self.loaded(&cancel, progress)?;
-        if let Some(folder) = request.target.parent() {
-            std::fs::create_dir_all(folder)
-                .map_err(|error| format!("{}: {error}", folder.display()))?;
-        }
         progress(Progress::Analysing(0.0));
         if request.still {
             still(&enhancer, request)?;
@@ -335,6 +334,60 @@ impl Enhancers {
     }
 }
 
+/// Whether an enhancement cache directory's final component is a real directory.
+fn is_real_enhance_directory(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes() & 0x400 != 0 {
+            return false;
+        }
+    }
+    true
+}
+
+/// Create the cache directory and fail closed if its final component is linked.
+fn ensure_enhance_directory(path: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    if is_real_enhance_directory(path) {
+        Ok(())
+    } else {
+        Err(format!("refusing linked or non-directory enhancement cache {}", path.display()))
+    }
+}
+
+/// A regular file cache hit, never a symlink or other special entry.
+fn is_regular_enhance_file(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    metadata.is_file() && !metadata.file_type().is_symlink()
+}
+
+/// Reserves a predictable partial output without following a planted symlink.
+/// A stale regular partial is discarded; links and special files fail closed.
+fn reserve_partial(path: &Path) -> Result<std::fs::File, String> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {
+            std::fs::remove_file(path).map_err(|error| format!("{}: {error}", path.display()))?;
+        }
+        Ok(_) => return Err(format!("refusing linked or non-file partial {}", path.display())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("{}: {error}", path.display())),
+    }
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|error| format!("could not reserve {} exclusively: {error}", path.display()))
+}
+
 /// One frame through the model, as a PNG: lossless, since the point was
 /// the detail.
 fn still(enhancer: &Enhancer, request: &EnhanceRequest) -> Result<(), String> {
@@ -352,7 +405,7 @@ fn still(enhancer: &Enhancer, request: &EnhanceRequest) -> Result<(), String> {
     );
     let partial = request.target.with_extension("part.png");
     let written = (|| {
-        let file = std::fs::File::create(&partial).map_err(|error| error.to_string())?;
+        let file = reserve_partial(&partial)?;
         let mut encoder = png::Encoder::new(
             std::io::BufWriter::new(file),
             enhanced.width(),
@@ -414,6 +467,7 @@ fn footage(
     let end = request.span.map(|(start, duration)| start + duration);
     let mut decoder =
         Decoder::open(&request.media_path, &options).map_err(|error| error.to_string())?;
+    let _partial_video_reservation = reserve_partial(&partial_video)?;
     let mut encoder = Encoder::create(
         &partial_video,
         width,
@@ -536,18 +590,31 @@ fn footage(
                     fade_out: 0.0,
                     filter_chain: String::new(),
                 };
-                let muxed = concat_media::audio::mix_to_file(&[clip], duration, &partial_audio)
+                let muxed = reserve_partial(&partial_audio)
+                    .and_then(|reservation| {
+                        drop(reservation);
+                        concat_media::audio::mix_to_file(&[clip], duration, &partial_audio)
+                            .map_err(|error| error.to_string())
+                    })
                     .and_then(|()| {
+                        let reservation = reserve_partial(&partial_muxed)?;
+                        drop(reservation);
                         concat_media::audio::mux(&partial_video, &partial_audio, &partial_muxed)
+                            .map_err(|error| error.to_string())
                     });
                 let _ = std::fs::remove_file(&partial_audio);
                 muxed
             }
-            None => concat_media::audio::mux(
-                &partial_video,
-                Path::new(&request.media_path),
-                &partial_muxed,
-            ),
+            None => reserve_partial(&partial_muxed)
+                .and_then(|reservation| {
+                    drop(reservation);
+                    concat_media::audio::mux(
+                        &partial_video,
+                        Path::new(&request.media_path),
+                        &partial_muxed,
+                    )
+                    .map_err(|error| error.to_string())
+                }),
         }
         .map_err(|error| error.to_string());
         let _ = std::fs::remove_file(&partial_video);

@@ -80,6 +80,44 @@ class MediaImportTest {
     }
 
     @Test
+    fun cancellationDuringCopyRemovesThePartialTarget() {
+        val directory = Files.createTempDirectory("concat-media-import-test").toFile()
+        try {
+            val source = object : InputStream() {
+                private var sent = false
+
+                override fun read(): Int = -1
+
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                    if (sent) return -1
+                    sent = true
+                    val bytes = "partial".toByteArray()
+                    bytes.copyInto(buffer, offset, 0, bytes.size)
+                    return bytes.size
+                }
+            }
+            var checks = 0
+
+            try {
+                copyToMediaDirectory(source, directory, "clip.mp4") {
+                    checks += 1
+                    if (checks == 2) throw kotlinx.coroutines.CancellationException("cancelled")
+                }
+                throw AssertionError("copy should be cancelled")
+            } catch (expected: kotlinx.coroutines.CancellationException) {
+                assertEquals("cancelled", expected.message)
+            }
+
+            assertTrue(
+                "cancellation must remove the new partial target",
+                directory.listFiles().orEmpty().isEmpty(),
+            )
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun repeatedDisplayNamesCreateDistinctFiles() {
         val directory = Files.createTempDirectory("concat-media-import-test").toFile()
         try {

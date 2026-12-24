@@ -290,3 +290,13 @@ ENHANCE-OUTPUT follow-up: commit `b3ab0a6ceaba6d78142371268e6024ba37212b00` rele
 - **Impact / preconditions:** a local actor able to modify the project cache and trigger proxy generation or sweeping could redirect a proxy write or cause cache cleanup to operate through a linked directory. Not remote unauthenticated.
 - **Fork remediation:** commit `7c662b238013db19391b4254271ba4f2f42582a7` validates the project cache/proxy directory chain, rejects linked cache hits, fails closed on linked roots during sweep, and reserves the partial output with `create_new` before FFmpeg opens it. Commit `61fc3bef561cee8eb04827dc949c2f4f1b3377ca` adds Unix regression tests for a linked cache root and linked partial output. Latest `proxy.rs` blob: `7d1783a59ea39b5e925aa17655b8798b556740bd`.
 - **Limitations:** FFmpeg reopens the reserved path by name; concurrent replacement between reservation and writer open remains possible. Parent components above the project cache root are not descriptor-confined. Tests/build/format/runtime have not been run.
+
+
+## REVERSE-CACHE-SYMLINK-001 — reverse cache and segment output redirection
+
+- **Status:** confirmed source-level finding in upstream v0.2.14 and fork before remediation; fork source and regression tests committed, not executed.
+- **Evidence:** upstream `jub0t/Concat@v0.2.14`, `src/crates/concat-host/src/reverse.rs`, blob `92dfad2ac225d89e16e10ece2dbe9f3bd7c7b255`; fork pre-patch blob `ae4555bb468f2fd4ab904d74089fbb2d0432fb25`.
+- **Cause:** reverse outputs and intermediate segments use deterministic partial names under project `cache`. Audio, video, mux, and segment writers received these paths without exclusive reservation; `reverse()` accepted symlink cache hits through `is_file()` and used `create_dir_all` without validating the cache directory.
+- **Impact / preconditions:** a local actor able to modify project cache entries and trigger a reverse job could redirect audio/video/segment output to an arbitrary writable file; a linked cache root could also redirect the resulting writes. Not remote unauthenticated.
+- **Fork remediation:** commit `5b56692d9f70dc03a2c8cfa805317df44bb63888` validates the project cache chain, rejects linked cache hits, and reserves audio/video/mux/segment partial outputs exclusively before their writers open them. Commit `f756175d954d65dacba5ca7a7a5a2e8a51dcba2d` adds Unix tests for a linked cache root and partial output. Latest `reverse.rs` blob: `2f5d397c714bef5ea5d818e0203b99c8492ac602`.
+- **Limitations:** media writers reopen reserved paths; concurrent replacement remains possible. Parent components above the project cache root are not descriptor-confined. Tests/build/format/runtime have not been run.

@@ -23,8 +23,9 @@ Audit status: Ongoing. This is not a security certification.
 | HUB-HTTP-001 | **Confirmed configuration-dependent risk** | Current fork/main | Hub::new() accepts CONCAT_HUB with http:// or https://; authenticated requests attach a Bearer token. Pack sync allows HTTP pack URLs when the configured Hub base is HTTP. Default Hub constant is HTTPS. This is the same cleartext transport family as MCP-TCP-CLEAR-001, tracked separately by component. |
 | ANDROID-IMPORT-SIZE-001 | **Open resource-boundary concern** | Upstream v0.2.14 + current fork/main | copyTo(..., 1 shl 20) sets a 1 MiB buffer, not a maximum size. No explicit byte ceiling or aggregate import budget was found in inspected copyIn paths. Large files may exhaust storage depending on free space and intended support. |
 | MCP-ROOTS-TOCTOU-001 | **Hypothesis; unconfirmed** | Upstream v0.2.14 + current fork/main | writable() resolves the deepest existing ancestor and checks containment before later filesystem operations. A concurrent local actor might swap path components between check and use. No race reproduction. |
-| CI-PERMISSIONS-001 | **Upstream v0.2.14 hardening gap; current fork/main remediated at workflow level** | Upstream v0.2.14 + current fork/main | Exact v0.2.14 .github/workflows/ci.yml, mobile.yml, and build-app.yml have no top-level permissions block; release.yml has no global read-only default but scopes contents: write to its publish job. Current fork/main adds top-level permissions: contents: read to these workflows and retains explicit contents: write only for release publication. Workflow execution has not been verified; draft PR #2 has no reported runs yet. |
+| CI-PERMISSIONS-001 | **Upstream v0.2.14 hardening gap; current fork/main remediated at workflow level** | Upstream v0.2.14 + current fork/main | Exact v0.2.14 ci.yml, mobile.yml, build-app.yml, and release.yml lack a workflow-level read-only default; models/nix/release use some job-level scopes, and terms.yml uses top-level permissions: {} with job-level scopes. Current fork/main adds contents: read defaults to six workflows while keeping terms.yml at permissions: {} and write scopes job-local. This is hardening, not proof of exploit. No workflow execution verified. |
 | MCP-EMPTY-ROOTS-001 | **Confirmed configuration-dependent fail-open; fork fix committed, tests pending** | Upstream v0.2.14 + current fork/main (patched fork only) | When HOME and USERPROFILE were absent, home_root() returned empty; server/headless MCP passed empty roots to an API where empty means unrestricted. home_root() now falls back to current directory, Server::start() rejects no-root startup, and headless MCP uses a final "." fallback. Tests not run. |
+| CI-CLA-PAGINATION-001 | **Confirmed contributor-policy bypass in pinned workflow dependency** | Upstream v0.2.14 + current fork/main | terms.yml runs contributor-assistant/github-action at immutable SHA ca4a40a7d1004f18d9960b404b97e5f30a505a08. Its executed dist/index.js requests commits(first: 100) but never follows pageInfo.endCursor/hasNextPage. A contributor appearing only after the first 100 commits is omitted from CLA checks. The separate signed-off job paginates DCO trailers but does not check CLA. Governance enforcement gap, not product runtime vulnerability. |
 
 ## Positive controls reverified
 
@@ -42,7 +43,7 @@ Audit status: Ongoing. This is not a security certification.
 3. Replace shader syntactic-break detection with correct Naga control-flow analysis or conservative rejection; test conditional exits and switch-break semantics.
 4. Run Android JVM tests for the partial-copy cleanup patch; separately design reference-aware cleanup for complete copied files whose later import/replace fails.
 5. Make CONCAT_HUB HTTPS-only by default and require an explicit opt-in for local HTTP test servers; test that Bearer tokens cannot be sent over an untrusted HTTP endpoint.
-6. Add explicit minimal GitHub Actions token permissions after reviewing every workflow operation.
+6. Keep upstream v0.2.14 workflow permissions gap documented; current fork/main has read-only defaults. Replace/wrap the CLA action with complete paginated commit enumeration and fail closed on incomplete results.
 7. Continue exact v0.2.14 tag-specific tracing separately from current fork/main.
 
 ## Evidence documents
@@ -92,7 +93,7 @@ CI-PERMISSIONS-001 has a source-level remediation committed on current fork/main
 ### MCP TCP positive-control update (2026-12-24)
 
 The exact upstream v0.2.14 source confirms the listener is disabled by default, defaults to loopback `127.0.0.1:7420`, and the Automation UI displays an exposed-address warning with a one-click loopback reset for non-loopback hosts. This is a user-facing control only; TCP remains unencrypted. A non-loopback bind without a tunnel remains a configuration-dependent cleartext risk.
-| MCP-EMPTY-PATH-ROOT-001 | **Fork source fix committed; tests pending** | Current fork/main; not yet checked in upstream tag | A configured empty PathBuf root could become an empty path prefix; relative non-existent roots were also not normalized to the absolute request path space. restrict_writes_to() now maps empty entries to current directory and resolves relative roots via the existing-ancestor resolver. Tests added, not run. |
+ in upstream tag | A configured empty PathBuf root could become an empty path prefix; relative non-existent roots were also not normalized to the absolute request path space. restrict_writes_to() now maps empty entries to current directory and resolves relative roots via the existing-ancestor resolver. Tests added, not run. |
 
 ### CI permissions re-audit (2026-12-24)
 

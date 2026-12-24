@@ -443,8 +443,7 @@ pub fn download_package(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<PathBuf, Halt> {
-    std::fs::create_dir_all(folder)
-        .map_err(|error| format!("could not create {}: {error}", folder.display()))?;
+    ensure_update_folder(folder)?;
     let partial = folder.join(format!("{}.part", package.file));
     let done = folder.join(&package.file);
     if let Ok(entries) = std::fs::read_dir(folder) {
@@ -462,6 +461,33 @@ pub fn download_package(
     std::fs::rename(&partial, &done)
         .map_err(|error| format!("could not write {}: {error}", done.display()))?;
     Ok(done)
+}
+
+
+/// Creates the update staging directory if needed, then refuses a final
+/// component that is a symlink or Windows reparse point. The updater later
+/// enumerates and removes stale entries, so following a planted directory
+/// link here could delete files outside the app's update folder.
+fn ensure_update_folder(folder: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(folder)
+        .map_err(|error| format!("could not create {}: {error}", folder.display()))?;
+    let metadata = std::fs::symlink_metadata(folder)
+        .map_err(|error| format!("could not inspect {}: {error}", folder.display()))?;
+    let file_type = metadata.file_type();
+    #[cfg(windows)]
+    let reparse_point = {
+        use std::os::windows::fs::MetadataExt;
+        metadata.file_attributes() & 0x400 != 0
+    };
+    #[cfg(not(windows))]
+    let reparse_point = false;
+    if !file_type.is_dir() || file_type.is_symlink() || reparse_point {
+        return Err(format!(
+            "{} is not a real update staging directory",
+            folder.display()
+        ));
+    }
+    Ok(())
 }
 
 /// What [`install`] did, which decides what the app does next.
@@ -813,6 +839,34 @@ fn get_text(url: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn downloading_a_package_refuses_an_updates_directory_symlink() {
+        use std::os::unix::fs::symlink;
+
+        let root = tempfile::tempdir().expect("root");
+        let outside = tempfile::tempdir().expect("outside");
+        let victim = outside.path().join("keep.txt");
+        std::fs::write(&victim, b"keep these bytes").expect("victim");
+        let updates = root.path().join("updates");
+        symlink(outside.path(), &updates).expect("plant updates directory symlink");
+        let package = Package {
+            file: "Concat-test.AppImage".to_owned(),
+            url: "https://example.test/package".to_owned(),
+            bytes: 1,
+            sha256: "00".repeat(32),
+        };
+        let error = download_package(
+            &package,
+            &updates,
+            &AtomicBool::new(false),
+            &mut |_, _| {},
+        )
+        .expect_err("symlinked update directory must be refused");
+        assert!(error.to_string().contains("not a real update staging directory"));
+        assert_eq!(std::fs::read(&victim).expect("victim unchanged"), b"keep these bytes");
+    }
 
     #[test]
     fn a_version_reads_a_tag_and_orders_by_its_numbers() {

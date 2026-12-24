@@ -396,7 +396,29 @@ impl Api {
     pub fn restrict_writes_to(&mut self, roots: Vec<PathBuf>) {
         self.roots = roots
             .into_iter()
-            .map(|root| root.canonicalize().unwrap_or(root))
+            .map(|root| {
+                // An empty PathBuf is not a harmless root: every path has
+                // the empty path as a component prefix. Treat it as the
+                // current directory instead of accidentally disabling
+                // confinement for every filesystem location.
+                let root = if root.as_os_str().is_empty() {
+                    PathBuf::from(".")
+                } else {
+                    root
+                };
+                // Resolve relative roots against this process's working
+                // directory, including roots whose final components do not
+                // exist yet. Otherwise an absolute project path could never
+                // be contained by a relative configured root.
+                let root = if root.is_absolute() {
+                    root
+                } else {
+                    std::env::current_dir()
+                        .unwrap_or_else(|_| PathBuf::from("."))
+                        .join(root)
+                };
+                resolved(&root)
+            })
             .collect();
     }
 

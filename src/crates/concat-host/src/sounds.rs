@@ -26,6 +26,52 @@ use serde::{Deserialize, Serialize};
 
 use crate::AppDirs;
 
+/// True only for a regular file entry, never a symlink or reparse point.
+fn is_regular_file(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else { return false };
+    if !metadata.is_file() || metadata.file_type().is_symlink() { return false; }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 { return false; }
+    }
+    true
+}
+
+/// True only for an ordinary directory entry, not a symlink or reparse point.
+fn is_real_directory(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else { return false };
+    if !metadata.is_dir() || metadata.file_type().is_symlink() { return false; }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 { return false; }
+    }
+    true
+}
+
+/// Creates the user's sound-library root without following its final component.
+fn ensure_library_directory(dir: &Path) -> Result<(), String> {
+    if is_real_directory(dir) { return Ok(()); }
+    match std::fs::symlink_metadata(dir) {
+        Ok(_) => return Err(format!("refusing non-directory sound library {}", dir.display())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("could not inspect sound library {}: {error}", dir.display())),
+    }
+    let parent = dir.parent().ok_or_else(|| format!("invalid sound library path {}", dir.display()))?;
+    std::fs::create_dir_all(parent)
+        .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
+    std::fs::create_dir(dir)
+        .or_else(|error| {
+            if error.kind() == std::io::ErrorKind::AlreadyExists && is_real_directory(dir) { Ok(()) } else { Err(error) }
+        })
+        .map_err(|error| format!("could not create sound library {}: {error}", dir.display()))?;
+    if !is_real_directory(dir) { return Err(format!("refusing non-directory sound library {}", dir.display())); }
+    Ok(())
+}
+
 /// How many bars a card's envelope has.
 pub const BARS: usize = 64;
 
@@ -91,14 +137,22 @@ impl Library {
 
     /// The library in `dir`; see [`Library::open`].
     pub fn at(dir: PathBuf) -> Library {
-        let index: Index = std::fs::read(dir.join("library.json"))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
+        if !is_real_directory(&dir) {
+            return Library { dir, sounds: Vec::new() };
+        }
+        let index_path = dir.join("library.json");
+        let index: Index = if is_regular_file(&index_path) {
+            std::fs::read(&index_path)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+                .unwrap_or_default()
+        } else {
+            Index::default()
+        };
         let sounds = index
             .sounds
             .into_iter()
-            .filter(|sound| is_plain_name(&sound.file) && dir.join(&sound.file).is_file())
+            .filter(|sound| is_plain_name(&sound.file) && is_regular_file(&dir.join(&sound.file)))
             .collect();
         Library { dir, sounds }
     }
@@ -116,16 +170,13 @@ impl Library {
     /// Writes the index, through a temporary file and a rename, so a crash
     /// mid-write leaves the last one whole.
     fn save(&self) -> Result<(), String> {
-        std::fs::create_dir_all(&self.dir)
-            .map_err(|error| format!("could not create {}: {error}", self.dir.display()))?;
+        ensure_library_directory(&self.dir)?;
         let index = Index {
             sounds: self.sounds.clone(),
         };
         let bytes = serde_json::to_vec_pretty(&index).map_err(|error| error.to_string())?;
         let path = self.dir.join("library.json");
-        let partial = self.dir.join("library.json.partial");
-        std::fs::write(&partial, bytes)
-            .and_then(|()| std::fs::rename(&partial, &path))
+        crate::projects::write_bytes_whole(&path, &bytes)
             .map_err(|error| format!("could not write {}: {error}", path.display()))
     }
 
@@ -142,8 +193,15 @@ impl Library {
         let Some(at) = self.sounds.iter().position(|sound| sound.id == id) else {
             return Ok(());
         };
+        if !is_real_directory(&self.dir) {
+            return Err(format!("refusing non-directory sound library {}", self.dir.display()));
+        }
         let sound = self.sounds.remove(at);
         let path = self.path_of(&sound);
+        if !is_regular_file(&path) {
+            self.sounds.insert(at, sound);
+            return Err(format!("refusing non-file sound {}", path.display()));
+        }
         if let Err(error) = std::fs::remove_file(&path)
             && error.kind() != std::io::ErrorKind::NotFound
         {
@@ -190,8 +248,7 @@ pub fn prepare(dir: &Path, source: &Path) -> Result<Sound, String> {
     if summary.audio.is_none() {
         return Err(format!("{} has no sound in it", source.display()));
     }
-    std::fs::create_dir_all(dir)
-        .map_err(|error| format!("could not create {}: {error}", dir.display()))?;
+    ensure_library_directory(dir)?;
     let stem = source
         .file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
@@ -202,8 +259,22 @@ pub fn prepare(dir: &Path, source: &Path) -> Result<Sound, String> {
         .unwrap_or_default();
     let file = free_name(dir, &stem, &extension);
     let target = dir.join(&file);
-    std::fs::copy(source, &target)
-        .map_err(|error| format!("could not copy {}: {error}", source.display()))?;
+    let copied = (|| {
+        let mut input = std::fs::File::open(source)
+            .map_err(|error| format!("could not read {}: {error}", source.display()))?;
+        let mut output = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+            .map_err(|error| format!("could not reserve {}: {error}", target.display()))?;
+        std::io::copy(&mut input, &mut output)
+            .and_then(|_| output.flush())
+            .map_err(|error| format!("could not copy {}: {error}", source.display()))
+    })();
+    if let Err(error) = copied {
+        let _ = std::fs::remove_file(&target);
+        return Err(error);
+    }
     let duration = summary.duration.unwrap_or(0.0);
     let bars = envelope(&target, duration).unwrap_or_default();
     let added = now();
@@ -250,7 +321,13 @@ fn free_name(dir: &Path, stem: &str, extension: &str) -> String {
     };
     (1..)
         .map(named)
-        .find(|name| name != "library.json" && !dir.join(name).exists())
+        .find(|name| {
+            name != "library.json"
+                && matches!(
+                    std::fs::symlink_metadata(dir.join(name)),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound
+                )
+        })
         .unwrap_or_else(|| "Sound".to_owned())
 }
 

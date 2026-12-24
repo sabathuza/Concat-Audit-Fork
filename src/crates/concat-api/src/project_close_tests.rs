@@ -175,3 +175,58 @@ fn a_close_without_saving_drops_the_edit_and_lets_the_folder_go() {
     answered(api.dispatch(Request::ProjectOpen { path: path.clone() }));
     assert_eq!(tracks_open(&mut api, &path), before);
 }
+
+/// A socket-style API must not open a project outside its configured
+/// write roots. Reads may eventually get a separate policy, but opening
+/// currently acquires a project lock and creates a writable session.
+#[test]
+fn opening_a_project_outside_write_roots_is_refused() {
+    let (mut api, scratch) = scratch_api();
+    let path = new_project(&mut api, &scratch, "OutsideOpen");
+    answered(api.dispatch(Request::ProjectClose {
+        path: path.clone(),
+        save: true,
+    }));
+
+    let allowed = scratch.path().join("allowed");
+    std::fs::create_dir(&allowed).expect("allowed root");
+    api.restrict_writes_to(vec![allowed]);
+
+    assert!(
+        refused(api.dispatch(Request::ProjectOpen { path: path.clone() })),
+        "opening an outside project must be refused before a lock/session is acquired"
+    );
+    assert_eq!(api.open.holder(&path), None, "no outside lock is held");
+}
+
+/// Save and close(save=true) are disk mutation boundaries. A project
+/// opened before roots are tightened must not retain a way around them.
+#[test]
+fn save_and_close_save_outside_write_roots_are_refused() {
+    let (mut api, scratch) = scratch_api();
+    let path = new_project(&mut api, &scratch, "OutsideSave");
+    let before = tracks_open(&mut api, &path);
+    add_track(&mut api, &path);
+
+    let allowed = scratch.path().join("allowed");
+    std::fs::create_dir(&allowed).expect("allowed root");
+    api.restrict_writes_to(vec![allowed]);
+
+    assert!(
+        refused(api.dispatch(Request::ProjectSave {
+            path: path.clone(),
+            name: None,
+        })),
+        "save must re-check the target against current write roots"
+    );
+    assert_eq!(tracks_open(&mut api, &path), before + 1, "edit stays in session");
+    assert!(
+        refused(api.dispatch(Request::ProjectClose {
+            path: path.clone(),
+            save: true,
+        })),
+        "close(save=true) must not bypass the same write guard"
+    );
+    assert_eq!(api.open.holder(&path), Some(Holder::Api), "failed close keeps claim");
+    assert_eq!(tracks_open(&mut api, &path), before + 1);
+}

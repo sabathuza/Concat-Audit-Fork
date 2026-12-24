@@ -1439,3 +1439,14 @@ Source formatting follow-up: latest `titles.rs` blob `0d9c7431e2e9ee905ef2b6d35b
 - **Completed:** final log-folder validation; linked file filtering; log-cap rewrite now uses the already-open file handle; Unix regression tests defined.
 - **Not completed:** tests/build/clippy/fmt/runtime; Windows runtime validation; parent-component and concurrent-race hardening.
 - **Next queue:** inspect Tripwire/mask-store directories, other project-derived outputs, and the remaining filesystem sink inventory.
+
+
+## Checkpoint — 2026-12-24 — MASK-STORE-SYMLINK-001
+
+- **Status:** `K:43-1-0-1-0` — source finding confirmed against upstream and fork pre-patch; remediation and tests committed; verification pending.
+- **Finding:** `MASK-STORE-SYMLINK-001`; mask/model reads, writes, and cleanup followed symlinked cache directories/files under project `cache/masks`.
+- **Evidence:** upstream `jub0t/Concat@v0.2.14` blob `693d9439a07d890366568afe17648cd26c604937`; fork pre-patch was identical.
+- **Patch commits:** `b870efd2a4acf3db354d712f01979704135cb89f`; tests `f3e3e8d2f4549402e1f3e38fbf81e5491abbcdfe`; follow-up `cbd9590140b71a93e9defb7c8817b0562297d08e`; latest source blob `a124b228a004ded715c11002ff25444ebe2acfee`.
+- **Completed:** cache-chain validation; linked/non-regular file filtering; exclusive writes; fail-closed clear; Unix regression tests defined.
+- **Not completed:** tests/build/clippy/fmt/runtime; Windows runtime validation; concurrent replacement hardening.
+- **Next queue:** audit job Tripwire marker handling and continue remaining `concat-vision`/project cache writers.

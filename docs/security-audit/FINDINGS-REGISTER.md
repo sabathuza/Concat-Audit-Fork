@@ -69,3 +69,11 @@ The partial-copy cleanup gap in ANDROID-IMPORT-PARTIAL-001 now has a source-leve
 Commits: 72e0f8fb48f31f6861d405e22baf50379b855770, 5a249d87129e481b0a54d50b8d41c7a662ca6754, 6691ae353d5802a2289e7345b57d5e0989595d94, 255a55df6cf4eb2e14d841854b883cee3e787573.
 
 Status remains **fix committed; tests not executed**. Do not mark this finding verified/resolved until Android Gradle unit tests pass. A separate orphan possibility after a successful copy but failed later import/replace remains to be assessed with reference-aware lifecycle handling.
+
+## MCP write-root remediation update (2026-12-24)
+
+A source patch is committed on current fork/main: Api::open() now checks writable(path) before opening/adopting a project; Api::save() re-checks writable(path) at the disk-write boundary, also covering ProjectClose(save=true). The API docs now explain that ProjectOpen is write-capable because it acquires a project lock and creates an editable session.
+
+Regression coverage includes outside-root open/save/close-save, valid in-root create/edit/save/close, and a Unix symlink from an allowed directory to an outside project. Commits: 59a91954c47412f2610514e7ec6e4228136a8a34, cc3cb799a6387b2682e8a1d4a376b98a7a60de98, e916227c84b451d0c7a7f33f3451445efae21774.
+
+**Status: patch committed; tests/build not run.** Keep MCP-WRITE-ROOTS-001 open pending Rust test execution and review of transport configuration and alternate filesystem write paths.

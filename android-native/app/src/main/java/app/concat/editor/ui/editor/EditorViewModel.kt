@@ -442,12 +442,8 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
         val clip = selectedClip() ?: return
         if (uri == null) return
         change(t(R.string.export_replace)) {
-            withContext(Dispatchers.IO) {
-                val file = copyIn(uri)
-                withFileCleanupOnFailure(file) {
-                    currentCoroutineContext().ensureActive()
-                    api.clipsReplace(path, clip.id, file.absolutePath)
-                }
+            withPickedFile(uri) { file ->
+                api.clipsReplace(path, clip.id, file.absolutePath)
             }
         }
     }
@@ -665,12 +661,8 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
     fun setCoverPicture(uri: Uri?) {
         if (uri == null) return
         change(t(R.string.phoneCover_title)) {
-            withContext(Dispatchers.IO) {
-                val file = copyIn(uri)
-                withFileCleanupOnFailure(file) {
-                    currentCoroutineContext().ensureActive()
-                    apply(Commands.setCover(picture = file.absolutePath))
-                }
+            withPickedFile(uri) { file ->
+                apply(Commands.setCover(picture = file.absolutePath))
             }
         }
     }
@@ -701,13 +693,8 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
             var view: ProjectView? = null
             val ids = mutableListOf<String>()
             for (uri in uris) {
-                val (after, file) = withContext(Dispatchers.IO) {
-                    val copied = copyIn(uri)
-                    val imported = withFileCleanupOnFailure(copied) {
-                        currentCoroutineContext().ensureActive()
-                        api.import(path, copied.absolutePath)
-                    }
-                    imported to copied
+                val (after, file) = withPickedFile(uri) { copied ->
+                    api.import(path, copied.absolutePath) to copied
                 }
                 view = after
                 val id = after.createdId ?: after.media.firstOrNull { it.path == file.absolutePath || File(it.path).name == file.name }?.id
@@ -728,13 +715,8 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
         change(t(R.string.phoneEditor_overlay)) {
             var view: ProjectView? = null
             for (uri in uris) {
-                val (after, file) = withContext(Dispatchers.IO) {
-                    val copied = copyIn(uri)
-                    val imported = withFileCleanupOnFailure(copied) {
-                        currentCoroutineContext().ensureActive()
-                        api.import(path, copied.absolutePath)
-                    }
-                    imported to copied
+                val (after, file) = withPickedFile(uri) { copied ->
+                    api.import(path, copied.absolutePath) to copied
                 }
                 val id = after.createdId ?: after.media.firstOrNull { it.path == file.absolutePath || File(it.path).name == file.name }?.id
                     ?: continue
@@ -751,15 +733,48 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
     /** A SubRip file as captions, low on the frame at the middle size. */
     fun importSubtitles(uri: Uri) {
         change(t(R.string.captions_captions)) {
-            withContext(Dispatchers.IO) {
-                val file = copyIn(uri)
-                try {
-                    currentCoroutineContext().ensureActive()
-                    api.captionsImport(path, file.absolutePath, "bottom", "medium")
-                } finally {
-                    file.delete()
+            withPickedFile(uri) { file ->
+                val imported = api.captionsImport(path, file.absolutePath, "bottom", "medium")
+                if (!file.delete() && file.exists()) {
+                    throw IOException("Could not remove temporary subtitle import: ${file.absolutePath}")
+                }
+                imported
+            }
+        }
+    }
+
+    /**
+     * Copies on IO, then adopts on the caller's dispatcher. Keep the
+     * copied-file reference outside withContext because prompt cancellation
+     * can discard a completed result while returning to the caller.
+     */
+    private suspend fun <T> withPickedFile(
+        uri: Uri,
+        action: suspend (File) -> T,
+    ): T {
+        var copied: File? = null
+        var actionStarted = false
+        try {
+            val file = withContext(Dispatchers.IO) {
+                copyIn(uri).also { copied = it }
+            }
+            currentCoroutineContext().ensureActive()
+            return withFileCleanupOnFailure(file) {
+                actionStarted = true
+                currentCoroutineContext().ensureActive()
+                action(file)
+            }
+        } catch (error: Throwable) {
+            if (!actionStarted) {
+                copied?.let { file ->
+                    if (!file.delete() && file.exists()) {
+                        error.addSuppressed(
+                            IOException("Could not remove unadopted media import: ${file.absolutePath}")
+                        )
+                    }
                 }
             }
+            throw error
         }
     }
 

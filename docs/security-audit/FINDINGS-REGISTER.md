@@ -57,3 +57,15 @@ Two test-only commits were added to current fork/main:
 - dcaf71f6d8dfcd9c5e54c5864d9b2a1c31c5131f — shader regression tests for unreachable conditional break, constant-false break if, and switch-local break.
 
 These tests are **not yet run** and do not resolve the findings. No production code changed. Expected test failures should be confirmed in a Rust environment before patching; test syntax/compatibility also remains to be verified.
+
+## Android media-import update (2026-12-24)
+
+The partial-copy cleanup gap in ANDROID-IMPORT-PARTIAL-001 now has a source-level remediation committed on current fork/main:
+
+- EditorViewModel.copyIn() delegates to a helper that creates a unique target and deletes only that new target if stream copy/close fails.
+- A JVM test covers injected partial-stream failure; another checks unique targets for repeated display names.
+- JUnit 4.13.2 was added for the app's local unit tests.
+
+Commits: 72e0f8fb48f31f6861d405e22baf50379b855770, 5a249d87129e481b0a54d50b8d41c7a662ca6754, 6691ae353d5802a2289e7345b57d5e0989595d94, 255a55df6cf4eb2e14d841854b883cee3e787573.
+
+Status remains **fix committed; tests not executed**. Do not mark this finding verified/resolved until Android Gradle unit tests pass. A separate orphan possibility after a successful copy but failed later import/replace remains to be assessed with reference-aware lifecycle handling.

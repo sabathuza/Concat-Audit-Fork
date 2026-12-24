@@ -723,6 +723,34 @@ fn hex(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_partial_download_is_refused_without_touching_its_target() {
+        use std::os::unix::fs::symlink;
+
+        let folder = tempfile::tempdir().expect("download folder");
+        let outside = tempfile::tempdir().expect("outside folder");
+        let victim = outside.path().join("important.bin");
+        std::fs::write(&victim, b"keep these bytes").expect("victim");
+        let partial = folder.path().join("model.bin.part");
+        symlink(&victim, &partial).expect("partial symlink");
+
+        assert!(
+            open_partial(&partial).is_err(),
+            "a download must not open a symlink as its partial file"
+        );
+        assert_eq!(
+            std::fs::read(&victim).expect("victim remains"),
+            b"keep these bytes"
+        );
+        assert!(
+            std::fs::symlink_metadata(&partial)
+                .expect("partial link remains")
+                .file_type()
+                .is_symlink()
+        );
+    }
+
     #[test]
     fn the_mirror_comes_before_upstream() {
         let list = sources_for(

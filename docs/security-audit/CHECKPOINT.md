@@ -1253,3 +1253,16 @@ Fork patch: `ensure_update_folder()` rejects a symlink/non-directory final compo
 - Updated the findings register and follow-up source review with scope, impact, exact blobs, patch commits, and race limitation.
 - macOS `swap_bundle()` was inspected. The current static review did not establish that its `ditto` destination handling follows a planted destination symlink; do not promote it to a confirmed finding without a platform reproduction or stronger primary evidence.
 - Remaining queue: inspect package download/hash publication TOCTOU, trace updater UI call sites and data-folder lifecycle, review macOS mountpoint handling, and continue the wider v0.2.14 write-sink inventory. Runtime tests remain blocked by the missing Rust/Gradle toolchain and absent Actions runs.
+
+
+### Model/update verify-then-publish TOCTOU review (2026-12-24 15:47 WIB)
+
+A follow-up trace confirms the exact sequence: model download writes through a retained checked handle, then `models::verify()` reopens the partial pathname; updater `download_package()` verifies that pathname and then renames it; settings `install_version()` passes the returned path to `updates::install()`. A concurrent local writer may race the verify-to-rename or return-to-install boundary. This remains a **hypothesis**, not a confirmed finding: no race reproduction, no proof of exploitability, and the actor must write the private staging directory. Do not call the path race fixed by static symlink checks. Review source: `models.rs` blob `3e9ab682d5f26757572b8b5516d9684163abf3fe`, `updates.rs` blob `9dd44a3831968f0413fdb881bec88965a08e1d0c`, settings caller blob `117bbf0c90128dd84db867b11b23cedd54b88870`.
+
+### macOS updater review
+
+Inspected `replace_from_dmg()` and `swap_bundle()`. The mountpoint is a predictable path under the system temp directory (`concat-update-{pid}`); the code does not itself create or validate that mountpoint before passing it to `hdiutil attach -mountpoint`. Apple's/man-page documentation describes `-mountpoint` as selecting the volume mount location, but does not establish in the inspected evidence whether a pre-planted symlink is followed or safely rejected. Therefore this is retained as an open review question, not a confirmed finding. Also inspected `ditto` destination behavior; the available man-page text says it does not follow links while traversing destination hierarchies and overwrites destination symlinks, so no symlink overwrite finding is asserted without a macOS reproduction. Primary references consulted: hdiutil manual (<https://keith.github.io/xcode-man-pages/hdiutil.1.html>) and ditto manual (<https://keith.github.io/xcode-man-pages/ditto.1.html>).
+
+### UI call-site trace
+
+`src/crates/concat/src/panes/settings.rs` shows `install_version()` is the UI worker flow: fetch manifest package, download/verify it, then immediately call `updates::install()`. This confirms the updater is invoked from the user's version-install action; it does not expose a separate remote caller or establish a remote attacker path.

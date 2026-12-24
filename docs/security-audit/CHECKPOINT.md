@@ -837,3 +837,15 @@ Detailed analysis: `docs/security-audit/01-FOLLOWUP-SOURCE-REVIEW.md` (updated i
 **Recommended remediation:** decide whether `roots` is a security boundary. If yes, check canonical project paths on open and re-check immediately before every disk mutation, including save and close-with-save. If external project reads are intentionally supported, introduce separate read and write roots and require the project to be inside a write root before saving or creating a lock. Add regression tests for outside-root open/save/close-save, symlinked paths, and valid in-root workflows. Do not rely only on a check at open time; re-check at the write boundary.
 
 Detailed source analysis and exact line context are appended to `docs/security-audit/01-FOLLOWUP-SOURCE-REVIEW.md`. No code fix or runtime proof-of-concept was produced.
+
+### Remediation branch checkpoint — MCP-WRITE-ROOTS-001 (2026-12-24 WIB)
+
+- Created draft PR #1: https://github.com/sabathuza/Concat-Audit-Fork/pull/1
+- Branch: `audit/mcp-write-root-guard`
+- The live branch head is shown on the linked PR; documentation commits continued after the initial code/test commit.
+- Code change: `Api::open()` checks configured write roots before project open/lock acquisition; `Api::save()` re-checks roots at the disk-write boundary. `ProjectClose(save=true)` uses the guarded save path.
+- Added regression tests: (a) outside-root open is refused and does not leave a lock file; (b) a session opened before roots are narrowed cannot save or close-with-save outside the new roots and remains held after refusal; (c) an in-root symlink to an outside project is refused without creating a lock; (d) in-root create/save/close/reopen/close remains allowed.
+- PR remains draft/unmerged. No local Rust build/test was run. GitHub Actions run lookup returned no run for this head when checked; CI status is unknown, not passing.
+- The earlier statement that no code patch/PR was produced is superseded by this checkpoint. The finding remains open pending CI, review, and merge.
+- Scope: current fork/main only. No claim is made about upstream v0.2.14 release source/APK.
+

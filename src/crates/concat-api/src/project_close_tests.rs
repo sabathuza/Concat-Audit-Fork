@@ -175,3 +175,119 @@ fn a_close_without_saving_drops_the_edit_and_lets_the_folder_go() {
     answered(api.dispatch(Request::ProjectOpen { path: path.clone() }));
     assert_eq!(tracks_open(&mut api, &path), before);
 }
+
+/// A configured write root also constrains opening a project: open claims
+/// the directory and may create a lock file there.
+#[test]
+fn opening_a_project_outside_write_roots_is_refused_without_a_lock() {
+    let (mut creator, scratch) = scratch_api();
+    let path = new_project(&mut creator, &scratch, "Outside");
+    answered(creator.dispatch(Request::ProjectClose {
+        path: path.clone(),
+        save: true,
+    }));
+
+    let allowed = scratch.path().join("allowed");
+    std::fs::create_dir(&allowed).expect("allowed root");
+    let (mut restricted, _restricted_scratch) = scratch_api();
+    restricted.restrict_writes_to(vec![allowed]);
+
+    assert!(refused(restricted.dispatch(Request::ProjectOpen {
+        path: path.clone(),
+    })));
+    assert!(
+        !Path::new(&path).join(lock::FILE).exists(),
+        "a refused open must not leave a lock file outside the configured roots"
+    );
+}
+
+/// A project can already be open when an embedder narrows its roots. Save
+/// must re-check the destination instead of trusting the earlier open.
+#[test]
+fn saving_an_already_open_project_outside_new_write_roots_is_refused() {
+    let (mut api, scratch) = scratch_api();
+    let path = new_project(&mut api, &scratch, "Narrowed");
+
+    let allowed = scratch.path().join("allowed");
+    std::fs::create_dir(&allowed).expect("allowed root");
+    api.restrict_writes_to(vec![allowed]);
+
+    assert!(refused(api.dispatch(Request::ProjectSave {
+        path: path.clone(),
+        name: None,
+    })));
+    assert_eq!(
+        api.open.holder(&path),
+        Some(Holder::Api),
+        "failed save keeps the session held"
+    );
+    assert!(refused(api.dispatch(Request::ProjectClose {
+        path: path.clone(),
+        save: true,
+    })));
+    assert_eq!(
+        api.open.holder(&path),
+        Some(Holder::Api),
+        "failed close-save keeps the session held"
+    );
+}
+
+/// The guard must still permit the normal project lifecycle under an
+/// explicitly configured write root.
+#[test]
+fn a_project_inside_write_roots_can_be_created_opened_saved_and_closed() {
+    let (mut api, scratch) = scratch_api();
+    let allowed = scratch.path().join("allowed");
+    std::fs::create_dir(&allowed).expect("allowed root");
+    api.restrict_writes_to(vec![allowed.clone()]);
+
+    answered(api.dispatch(Request::ProjectCreate {
+        location: allowed.to_string_lossy().into_owned(),
+        name: "Inside".to_owned(),
+        video: None,
+    }));
+    let path = allowed.join("Inside").to_string_lossy().into_owned();
+
+    answered(api.dispatch(Request::ProjectSave {
+        path: path.clone(),
+        name: None,
+    }));
+    answered(api.dispatch(Request::ProjectClose {
+        path: path.clone(),
+        save: true,
+    }));
+    answered(api.dispatch(Request::ProjectOpen { path: path.clone() }));
+    answered(api.dispatch(Request::ProjectClose {
+        path,
+        save: false,
+    }));
+}
+
+#[cfg(unix)]
+#[test]
+fn an_in_root_symlink_to_an_outside_project_is_refused() {
+    use std::os::unix::fs::symlink;
+
+    let (mut creator, scratch) = scratch_api();
+    let outside = new_project(&mut creator, &scratch, "SymlinkTarget");
+    answered(creator.dispatch(Request::ProjectClose {
+        path: outside.clone(),
+        save: true,
+    }));
+
+    let allowed = scratch.path().join("allowed");
+    std::fs::create_dir(&allowed).expect("allowed root");
+    let alias = allowed.join("alias");
+    symlink(&outside, &alias).expect("symlink to outside project");
+
+    let (mut restricted, _restricted_scratch) = scratch_api();
+    restricted.restrict_writes_to(vec![allowed]);
+    assert!(refused(restricted.dispatch(Request::ProjectOpen {
+        path: alias.to_string_lossy().into_owned(),
+    })));
+    assert!(
+        !Path::new(&outside).join(lock::FILE).exists(),
+        "the symlink must not create a lock in the outside target"
+    );
+}
+

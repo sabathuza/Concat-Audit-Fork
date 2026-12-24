@@ -215,3 +215,28 @@ A deeper enumeration of every `self.writable(...)` call in `src/crates/concat-ap
 **New finding: `MCP-WRITE-ROOTS-001` — confirmed write-root enforcement bypass by source inspection.** A caller with a valid API/MCP session can provide an existing project path outside configured write roots to `ProjectOpen`, then modify the in-memory project and call `ProjectSave` (or `ProjectClose(save=true)`). The project lock acquisition may also write a lock file in that external project directory. This defeats the advertised write-root boundary for existing projects. No runtime proof-of-concept or patch was performed.
 
 Recommended remediation: choose an explicit policy. If roots are intended as a security boundary, validate project paths on `ProjectOpen` and re-check the canonical project path immediately before every disk mutation (`ProjectSave`, close-with-save, and any other save path). If external project reads are a supported feature, separate `read_roots` from `write_roots`, and require the project to be under a write root before any save/lock mutation. Add regression tests for open-outside-root, save-outside-root, close-with-save-outside-root, symlinked paths, and allowed in-root behavior. Avoid relying on a check performed only at open time; re-check at the mutation boundary.
+
+### Remediation work — draft PR #1 (2026-12-24 WIB)
+
+A focused remediation branch `audit/mcp-write-root-guard` was created from the latest audited main commit. Draft PR: https://github.com/sabathuza/Concat-Audit-Fork/pull/1
+
+Source changes in the branch:
+- `Api::open()` now calls `self.writable(path)?` before opening/claiming the project. This prevents the open path from creating a lock file outside configured write roots.
+- `Api::save()` now calls `self.writable(path)?` immediately before `session_mut(path)?.save(...)`. This is a write-boundary re-check and also protects `ProjectClose(save=true)`, which delegates to `save()`.
+- Existing behavior when roots are empty remains unchanged (the helper intentionally permits all paths in that mode).
+
+Regression tests added to `project_close_tests.rs`:
+1. Opening a project outside the configured roots is refused and leaves no project lock file.
+2. Saving a project that was already open before roots were narrowed is refused; close-with-save is also refused and the session remains held.
+3. An in-root symlink pointing to an outside project is refused without creating a lock in the target.
+4. A project inside an allowed root can be created, saved, closed, reopened, and closed without saving.
+
+Current validation status:
+- Changes and tests are committed on the draft PR branch.
+- No local Rust build/test execution was available in this session.
+- The GitHub Actions workflow-run lookup returned no run for the PR head at the time checked; therefore CI status is **not yet established**. Do not describe the tests as passing.
+- No runtime exploit reproduction has been performed.
+- The PR is intentionally draft and unmerged. The finding remains open until tests/CI and review establish the patch is correct and merged.
+
+Review note: this patch chooses the strict policy that configured write roots constrain project opening as well as saving, because open acquires a lock file in the project directory. If product requirements intend read-only opening outside write roots, implement distinct read roots and a lock strategy that does not write outside the allowed area rather than weakening the save-boundary check.
+

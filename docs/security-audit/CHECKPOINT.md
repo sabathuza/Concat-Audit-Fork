@@ -1202,3 +1202,21 @@ A follow-up threat-model check found that O_NOFOLLOW does not stop a hard link: 
 ### Active CI handoff PR (2026-12-24)
 
 PR #6 is the current clean draft handoff for CI: https://github.com/sabathuza/Concat-Audit-Fork/pull/6. It adds only docs/security-audit/CI-VALIDATION-HANDOFF.md and targets the main branch containing the source changes. PR #5 was closed as superseded when main advanced; no application code was reverted. PR #6 was confirmed open and mergeable at the last check. GitHub returned no workflow runs for its pull_request head and no push runs/statuses for the main head. The repository's ci.yml declares pull_request, but no actual CI evidence is available yet.
+
+
+### User-model adoption symlink hardening (2026-12-24, WIB)
+
+A new targeted review found that `models::adopt()` still used a predictable `.chosen` sibling with `File::create()`, which follows a pre-existing symlink and can overwrite its target when a user adopts a model from disk. Current fork/main now reserves a unique same-directory temporary with `OpenOptions::create_new(true)` and writes through the returned handle. A Unix regression test plants a symlink at the old predictable path and checks that the outside victim is unchanged and the adopted model bytes are correct. Implementation and test are in commit `f5acf8a0627034460f941ff7bcd4b6065f07eb7d`. Tests/build not run; Windows behavior source-reviewed only. Finding ID: `MODEL-ADOPT-SYMLINK-001`. This is a local private-data-directory issue, not a remote unauthenticated vulnerability.
+
+### Additional model publication race retained open
+
+The streamed partial is opened safely, but completion still hashes the pathname in `verify()` and later publishes/renames that pathname. A concurrent local actor with write access to the private data directory could potentially replace the entry between write, verification and rename. This remains a **hypothesis requiring a race reproduction or handle-relative publication design**, not a confirmed finding. Do not mark it resolved by the no-follow open helper.
+
+### Work performed in this continuation
+
+- Re-fetched current fork/main source for `models.rs`, `updates.rs`, `projects.rs`, `lock.rs`, `carried.rs`, and `concat-effects/src/shader.rs`.
+- Confirmed the model adoption temporary was a distinct symlink-sensitive sink and committed a source fix plus Unix regression test.
+- Reconfirmed shader loop analysis intentionally accepts dynamic conditions as possible exits; it is not a termination proof. Dynamic conditional breaks remain open.
+- Reconfirmed current CI workflow declares `push: branches: [main]`, `pull_request`, and `workflow_dispatch`, but prior GitHub Actions queries returned no runs. No test outcome inferred.
+- No Rust, Android Gradle, emulator, GPU, or exploit tests were executed in this environment.
+- Next queue: inspect all model adoption/download temp sinks, audit `download_package()` caller trust and path validation, design a safe file-identity publication boundary, and continue exact upstream v0.2.14 source review independently from fork/main.

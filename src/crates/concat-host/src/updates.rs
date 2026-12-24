@@ -632,7 +632,7 @@ fn replace_appimage_at(package: &Path, target: &Path) -> Result<(), String> {
         })?
     };
 
-    let result = (|| {
+    let written = (|| {
         io::copy(&mut source, &mut output)
             .map_err(|error| format!("could not copy {}: {error}", package.display()))?;
         #[cfg(unix)]
@@ -644,16 +644,18 @@ fn replace_appimage_at(package: &Path, target: &Path) -> Result<(), String> {
         }
         output
             .sync_all()
-            .map_err(|error| format!("could not flush {}: {error}", staged.display()))?;
-        drop(output);
-        std::fs::rename(&staged, target)
-            .map_err(|error| format!("could not replace {}: {error}", target.display()))
+            .map_err(|error| format!("could not flush {}: {error}", staged.display()))
     })();
-    if result.is_err() {
-        drop(output);
+    drop(output);
+    if let Err(error) = written {
         let _ = std::fs::remove_file(&staged);
+        return Err(error);
     }
-    result
+    if let Err(error) = std::fs::rename(&staged, target) {
+        let _ = std::fs::remove_file(&staged);
+        return Err(format!("could not replace {}: {error}", target.display()));
+    }
+    Ok(())
 }
 
 /// Starts the build now in place a moment from now, so the caller can quit

@@ -8,6 +8,10 @@ name: CI
 # a commit cannot. Dependabot proposes the bumps (.github/dependabot.yml).
 # The prebuilt libraries the jobs download are pinned the same way, by
 # digest, in scripts/ci/deps.lock.
+# Every workflow starts read-only; publishing jobs opt into write explicitly.
+permissions:
+  contents: read
+
 on:
   push:
     branches: [main]

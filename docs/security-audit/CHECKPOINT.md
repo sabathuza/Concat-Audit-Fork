@@ -1866,3 +1866,36 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 
 ### FFmpeg protocol note
 - Upstream usvg v0.48.1 explicitly says it does not perform network requests for SVG image hrefs. This closes the SVG-based HTTP-fetch hypothesis only; it does not settle the separate FFmpeg demuxer/protocol candidate in `ANDROID-MEDIA-FFMPEG-NET-001`.
+
+
+## Follow-up — Android picker reachability, FFmpeg protocols, and backup defaults (2026-12-24 WIB)
+
+### Android SVG reachability narrowed
+- `EditorScreen.kt` uses `PickMultipleVisualMedia(50)` for visual media and launches it with `PickVisualMedia.ImageAndVideo`; overlays and replacement visuals use the same Photo Picker family.
+- Audio uses `OpenMultipleDocuments()` with MIME filter `audio/*`; replacement sound uses the same audio filter.
+- `EditorViewModel.copyIn()` copies the selected ContentResolver stream into app-private `app.mediaDir`, preserving a sanitized display-name suffix, then calls the media import API.
+- No SVG-specific Android picker/import path was found in the reviewed UI. Therefore `MEDIA-SVG-LOCAL-READ-001` is **not currently demonstrated reachable through ordinary Android visual/audio picker flows**. Desktop/native file-dialog reachability remains to be reviewed. Do not describe this as a confirmed Android exploit.
+
+### FFmpeg network/protocol exposure: evidence strengthened
+- `src/scripts/ffmpeg-mobile.sh` builds FFmpeg 8.1.4 and passes a common configuration without `--disable-network`, `--disable-protocols`, or an explicit protocol allowlist. It also does not selectively disable HLS/HTTP protocols.
+- `concat-media/src/probe.rs` calls `ffmpeg::format::input(&drawn)` directly. `concat-media/src/ffi.rs` initialises FFmpeg and configures logging only; no `protocol_whitelist`, `rw_timeout`, or interrupt callback setup was found in the reviewed file.
+- The Android manifest declares `INTERNET`.
+- Official FFmpeg protocol documentation states that supported protocols are enabled by default at build time and all protocols are allowed by default at input unless constrained by `protocol_whitelist`. See FFmpeg Protocols documentation: https://ffmpeg.org/ffmpeg-protocols.html.
+- The Android import UI's audio picker filters by `audio/*`. A provider that advertises a playlist as an audio MIME type could potentially make a playlist selectable; the copied filename suffix is derived from the provider's display name and retained by `copyToMediaDirectory()`. Whether stock providers expose M3U8 playlists under an `audio/*` MIME type is **not established**.
+- New issue ID: `ANDROID-MEDIA-FFMPEG-NET-001` remains a **USER-MEDIATED NETWORK-ACCESS / SSRF TEST CANDIDATE**, not a confirmed vulnerability. A controlled test must show: playlist can be selected through supported picker; FFmpeg recognises it; and import causes an outbound request to a controlled endpoint. A second controlled test can verify whether private/local IP destinations are reachable. No endpoint should be probed without explicit authorization.
+- No runtime test, APK inspection, FFmpeg protocol listing, packet capture, or malicious playlist reproduction was performed. The exact linked FFmpeg build's enabled protocols remain unverified, despite the configuration strongly indicating network support is not disabled.
+
+### Android backup default and user-media implications
+- Reviewed `android-native/app/src/main/AndroidManifest.xml`: the `<application>` element omits `android:allowBackup`, `android:fullBackupContent`, and `android:dataExtractionRules`.
+- Recursive source tree contains only `android-native/app/src/main/res/xml/file_paths.xml`; no backup-rules or data-extraction-rules XML exists in app main resources.
+- `android-native/app/build.gradle.kts` targets SDK 35, has a single main app source set and release build type, and no app-specific manifest overlay was found in the reviewed source tree. The final merged manifest and packaged APK were not built/inspected.
+- Android's official documentation says `android:allowBackup` defaults to `true`; apps targeting API 23+ participate in Auto Backup by default. Android 12+ device-to-device migration behavior can vary by manufacturer. References: https://developer.android.com/identity/data/autobackup and https://developer.android.com/guide/topics/manifest/application-element.html.
+- App-imported media is copied into app-private `filesDir/media`; project directories are under app-specific external storage (or private fallback). In the absence of exclusion rules, these are candidates for inclusion in app backup/restore according to Android backup behavior.
+- Issue ID: `ANDROID-BACKUP-001` upgraded from an open question to a **CONFIRMED SOURCE-LEVEL DEFAULT-BACKUP CONFIGURATION / PRIVACY-POLICY REVIEW ITEM**. It is not a cross-app disclosure: backups are handled by Android's backup infrastructure and account/device settings. The product owner must decide whether user media/projects should migrate to new devices or be excluded. Recommend explicit `dataExtractionRules` (and legacy `fullBackupContent` if required for supported OS versions) with documented include/exclude policy; do not blindly disable all backups if project continuity is desired.
+- No backup/restore, cloud backup, D2D migration, merged-manifest, or APK test was run. Do not claim that a particular user's content has actually been uploaded/backed up.
+
+### Status / limitations
+- No source patch or test was made in this follow-up.
+- Android SVG picker route remains unconfirmed; desktop SVG path remains to inspect.
+- FFmpeg network capability is supported by build configuration and official defaults, but playlist selection and outbound access are not reproduced.
+- Backup defaults are clear from the source manifest and Android documentation, but actual packaged merge and runtime backup contents remain unverified.

@@ -110,7 +110,7 @@ fn mask_directory_chain(path: &Path) -> Vec<PathBuf> {
     let mut chain = Vec::new();
     let mut current = path;
     chain.push(current.to_path_buf());
-    while current.file_name().is_none_or(|name| name != "cache") {
+    while current.file_name().and_then(|name| name.to_str()) != Some("cache") {
         let Some(parent) = current.parent() else {
             break;
         };
@@ -547,6 +547,46 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn mask_store_refuses_a_symlinked_project_cache_directory() {
+        use std::os::unix::fs::symlink;
+        let root = scratch("linked-cache-root");
+        let outside = scratch("linked-cache-outside");
+        let sentinel = outside.join("sentinel");
+        std::fs::write(&sentinel, b"keep").expect("sentinel");
+        symlink(&outside, root.join("cache")).expect("cache symlink");
+        let dir = root.join("cache/masks/0000000000000000-auto");
+        let mut store = MaskStore::open(&dir);
+        assert!(store.is_empty(), "a linked cache is not read");
+        assert!(store.put(0, &Mask::filled(4, 4, 200)).is_err());
+        store.clear();
+        assert_eq!(std::fs::read(&sentinel).expect("sentinel remains"), b"keep");
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn mask_store_does_not_read_or_overwrite_a_symlinked_mask_file() {
+        use std::os::unix::fs::symlink;
+        let root = scratch("linked-mask-file");
+        let dir = root.join("cache/masks/0000000000000000-auto");
+        ensure_mask_directory(&dir).expect("mask directory");
+        let outside = scratch("linked-mask-file-outside");
+        let victim = outside.join("victim.png");
+        std::fs::write(&victim, b"keep").expect("victim");
+        let linked = mask_file(&dir, 0);
+        symlink(&victim, &linked).expect("mask symlink");
+        let mut store = MaskStore::open(&dir);
+        assert!(store.is_empty(), "linked mask is not indexed");
+        assert!(load(&linked).is_none(), "linked mask is not read");
+        assert!(store.put(0, &Mask::filled(4, 4, 200)).is_err());
+        assert_eq!(std::fs::read(&victim).expect("victim remains"), b"keep");
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&outside);
     }
 
     #[test]

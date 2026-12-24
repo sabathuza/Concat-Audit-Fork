@@ -78,11 +78,10 @@ impl Hub {
         }
     }
 
-    /// A Hub at `base`, with no slash at its end.
-    ///
-    /// HTTP is accepted here for loopback test servers. Production callers
-    /// must use HTTPS: requests after sign-in carry a bearer token.
-    pub fn at(base: &str) -> Hub {
+    /// A Hub at a local HTTP test server. Not compiled into production:
+    /// a Hub request after sign-in carries a bearer token.
+    #[cfg(test)]
+    fn at(base: &str) -> Hub {
         Hub {
             base: base.trim_end_matches('/').to_owned(),
         }

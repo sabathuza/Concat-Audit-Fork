@@ -2154,6 +2154,10 @@ fn effect(uv: vec2<f32>) -> vec4<f32> {
                 "fn effect(uv: vec2<f32>) -> vec4<f32> { var c = sample(uv); loop { if (1 == 2) { break; } c.r *= 0.5; } return c; }",
             ),
             (
+                "break_if under a constant-false comparison",
+                "fn effect(uv: vec2<f32>) -> vec4<f32> { var c = sample(uv); loop { c.r *= 0.5; continuing { break if 1 == 2; } } return c; }",
+            ),
+            (
                 "break under a named constant comparison",
                 "const NEVER: bool = 1 == 2; fn effect(uv: vec2<f32>) -> vec4<f32> { var c = sample(uv); loop { if (NEVER) { break; } c.r *= 0.5; } return c; }",
             ),

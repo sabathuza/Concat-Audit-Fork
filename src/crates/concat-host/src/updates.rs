@@ -855,7 +855,7 @@ mod tests {
     #[test]
     fn downloading_a_package_rejects_path_like_names_at_the_api_boundary() {
         let root = tempfile::tempdir().expect("root");
-        for name in ["../escape", "..\\\\escape", "C:escape.exe", ".hidden"] {
+        for name in ["../escape", "..\\escape", "C:escape.exe", ".hidden"] {
             let package = Package {
                 file: name.to_owned(),
                 url: "https://example.test/package".to_owned(),

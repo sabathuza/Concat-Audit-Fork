@@ -48,14 +48,10 @@ Preserve confirmed evidence and completed checks so they are not repeated unnece
 - Documentation describes local logging/no telemetry, but documentation alone does not prove all code paths never transmit data.
 - Actual VirusTotal artifact contents were not downloaded/inspected.
 
-### Network and account
-- `src/crates/concat-host/src/net.rs`: HTTPS/TLS with certificate validation and trust modes.
-- `account.rs`: optional device-code login to Concat Hub. `CONCAT_HUB` override accepts both HTTP and HTTPS; default is `https://concatapp.com`.
-- Risk: configuring an untrusted HTTP Hub can expose a Bearer token in transit.
-- Android/Linux token storage uses a local file with Unix mode 0600; it is in private app storage on Android but is not Android Keystore-backed encryption.
-- `updates.rs`: update manifest fetched from GitHub with shipped trust; package SHA-256 is checked. Hash validation depends on trust in manifest/source.
-- `models.rs` and `concat-speech/src/transcribe.rs`: model downloads from GitHub/Hugging Face with SHA-256 checks.
-- `packs.rs`: package index signature, file hashes, size/count limits, and path validation observed; loader/symlink audit remains incomplete.
+### Network and account — version-scope correction
+- Verified against the recursive Git tree for tag `v0.2.14`: `src/crates/concat-host/src/account.rs` is not present in that tag's tree. The earlier notes about optional Concat Hub device-code login, `CONCAT_HUB`, Bearer token storage, and HTTP Hub override are therefore **not validated for v0.2.14** and must not be treated as findings about this release.
+- Likewise, `src/crates/concat-host/src/packs.rs` is not present in the `v0.2.14` tag tree. Earlier notes about a signed effect-pack index/package sync are **not validated for this release**.
+- Confirmed v0.2.14 network code is covered separately by `net.rs`, `route.rs`, `models.rs`, `updates.rs`, and `sounds.rs`. Do not carry findings from the current default branch backward to the release tag without verifying the exact tag tree.
 - No confirmed automatic project/media upload found in reviewed paths; caller-by-caller dataflow remains incomplete.
 - VirusTotal IP/SNI observations have not been mapped conclusively to app source endpoints.
 
@@ -155,3 +151,7 @@ This correction supersedes any implication that current-main `account.rs`/`packs
 - The source tree for tag `v0.2.14` does not expose all paths exactly as some prior notes described; for example, the current tag's concat-server source is under `src/crates/concat-server/src/`. Use the exact paths recorded in this checkpoint when resuming.
 - Some paths mentioned in earlier notes (such as `account.rs` and `packs.rs`) could not be fetched at the tag ref through the contents endpoint in this pass. Their prior findings remain provisional until their exact tag tree/blob is verified. Do not infer that a 404 means a file is absent or vulnerable.
 - No source patch was applied in this pass. No compilation or tests were run; review was static against the upstream tag.
+
+
+### Release-tree provenance note
+- The recursive Git tree for upstream tag `v0.2.14` was queried directly. It contains the listed concat-host source modules but no `account.rs` or `packs.rs`. This is stronger evidence than a contents-endpoint 404 and supersedes any prior implication that those two modules were audited as part of v0.2.14.

@@ -77,3 +77,5 @@ A source patch is committed on current fork/main: Api::open() now checks writabl
 Regression coverage includes outside-root open/save/close-save, valid in-root create/edit/save/close, and a Unix symlink from an allowed directory to an outside project. Commits: 59a91954c47412f2610514e7ec6e4228136a8a34, cc3cb799a6387b2682e8a1d4a376b98a7a60de98, e916227c84b451d0c7a7f33f3451445efae21774.
 
 **Status: patch committed; tests/build not run.** Keep MCP-WRITE-ROOTS-001 open pending Rust test execution and review of transport configuration and alternate filesystem write paths.
+
+| MCP-EMPTY-ROOTS-001 | **Confirmed configuration-dependent fail-open; patch committed, unverified** | Current fork/main | When HOME and USERPROFILE were both absent, home_root() returned empty; server and headless MCP passed empty roots to an API where empty means unrestricted writes. Remediation now falls back to current directory, rejects server startup if no root can be named, and gives headless MCP a "." fallback. Tests not run. |

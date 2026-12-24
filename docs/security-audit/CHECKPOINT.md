@@ -1117,3 +1117,15 @@ Official references:
 - https://developer.android.com/identity/data/autobackup#EnableDisableBackup
 
 No manifest change was made because whether user projects should be backed up is a product/privacy policy choice. A safer design would explicitly define cloud-backup and device-transfer rules separately, preserving user project backups only if intended while excluding transient imported media, logs, caches and credentials.
+
+### Hub HTTPS-only construction hardening (current fork/main)
+
+The current-main Hub bearer-token transport risk has a source-level mitigation committed:
+
+- `Hub::new()` now accepts only HTTPS `CONCAT_HUB` overrides; HTTP, FTP and malformed/absent overrides fall back to the built-in HTTPS Hub.
+- `Hub::at()`, which the unit-test TCP stand-in uses for loopback HTTP, is now compiled only under `cfg(test)`. Production callers cannot use that constructor to instantiate a plaintext Hub.
+- Added unit coverage for HTTPS normalization and HTTP/FTP/malformed fallback.
+
+Commits: 0f9bd49a4f740969b11563da660a955986c32d4d (implementation), f29e962b2b254b1c6093b971cc4cb6c9034e3423 (malformed URL test correction), 44e7780a8eeb4e9f1c98ed98a5b593c693b3fa4d (test-only constructor).
+
+No Rust test/build execution has been performed. This finding concerns current fork/main only; exact v0.2.14 tag does not contain account.rs or packs.rs, so do not attribute it to that release.

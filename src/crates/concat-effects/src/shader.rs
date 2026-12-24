@@ -1098,17 +1098,25 @@ fn budget(module: &naga::Module, entry: Entry, pictures: usize) -> Result<(), St
         }
     }
     for (_, function) in module.functions.iter() {
-        bounded(&function.body)?;
+        bounded(module, &function.expressions, &function.body)?;
     }
     for entry in &module.entry_points {
-        bounded(&entry.function.body)?;
+        bounded(module, &entry.function.expressions, &entry.function.body)?;
     }
     Ok(())
 }
 
-/// Every loop in `block` has a way out: a `break` in its body or a
-/// `break if` in its continuing block.
-fn bounded(block: &naga::Block) -> Result<(), String> {
+/// Whether a block contains loops whose syntactic exit checks pass.
+///
+/// This is deliberately conservative for exits known to be impossible:
+/// a constant-false `if` arm and a `break` local to a switch cannot count
+/// as exits from the enclosing loop. Dynamic conditions remain a limitation:
+/// this is not a proof that a loop terminates for every runtime input.
+fn bounded(
+    module: &naga::Module,
+    expressions: &naga::Arena<naga::Expression>,
+    block: &naga::Block,
+) -> Result<(), String> {
     for statement in block.iter() {
         match statement {
             naga::Statement::Loop {
@@ -1116,22 +1124,31 @@ fn bounded(block: &naga::Block) -> Result<(), String> {
                 continuing,
                 break_if,
             } => {
-                if break_if.is_none() && !breaks(body) {
+                let break_if_can_exit = break_if.is_some_and(|condition| {
+                    bool_constant(module, expressions, condition) != Some(false)
+                });
+                if !break_if_can_exit && !breaks(module, expressions, body) {
                     return Err(
-                        "the shader has a loop with no break: it would never end".to_owned()
+                        "the shader has a loop with no reachable break: it would never end"
+                            .to_owned(),
                     );
                 }
-                bounded(body)?;
-                bounded(continuing)?;
+                bounded(module, expressions, body)?;
+                bounded(module, expressions, continuing)?;
             }
-            naga::Statement::Block(inner) => bounded(inner)?,
-            naga::Statement::If { accept, reject, .. } => {
-                bounded(accept)?;
-                bounded(reject)?;
+            naga::Statement::Block(inner) => bounded(module, expressions, inner)?,
+            naga::Statement::If {
+                condition,
+                accept,
+                reject,
+            } => {
+                bounded(module, expressions, accept)?;
+                bounded(module, expressions, reject)?;
+                let _ = bool_constant(module, expressions, *condition);
             }
             naga::Statement::Switch { cases, .. } => {
                 for case in cases {
-                    bounded(&case.body)?;
+                    bounded(module, expressions, &case.body)?;
                 }
             }
             _ => {}
@@ -1140,14 +1157,45 @@ fn bounded(block: &naga::Block) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether `block` breaks out of the loop it is the body of, at any
-/// depth short of a nested loop, whose breaks are its own.
-fn breaks(block: &naga::Block) -> bool {
+/// Returns a statically known boolean for literal or named-constant values.
+fn bool_constant(
+    module: &naga::Module,
+    expressions: &naga::Arena<naga::Expression>,
+    handle: naga::Handle<naga::Expression>,
+) -> Option<bool> {
+    match expressions[handle] {
+        naga::Expression::Literal(naga::Literal::Bool(value)) => Some(value),
+        naga::Expression::Constant(constant) => {
+            match module.global_expressions[module.constants[constant].init] {
+                naga::Expression::Literal(naga::Literal::Bool(value)) => Some(value),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Whether a break can target the loop this block belongs to. A switch
+/// introduces its own break target, so its cases are intentionally not
+/// traversed. A nested loop likewise owns its own breaks.
+fn breaks(
+    module: &naga::Module,
+    expressions: &naga::Arena<naga::Expression>,
+    block: &naga::Block,
+) -> bool {
     block.iter().any(|statement| match statement {
         naga::Statement::Break => true,
-        naga::Statement::Block(inner) => breaks(inner),
-        naga::Statement::If { accept, reject, .. } => breaks(accept) || breaks(reject),
-        naga::Statement::Switch { cases, .. } => cases.iter().any(|case| breaks(&case.body)),
+        naga::Statement::Block(inner) => breaks(module, expressions, inner),
+        naga::Statement::If {
+            condition,
+            accept,
+            reject,
+        } => match bool_constant(module, expressions, *condition) {
+            Some(true) => breaks(module, expressions, accept),
+            Some(false) => breaks(module, expressions, reject),
+            None => breaks(module, expressions, accept) || breaks(module, expressions, reject),
+        },
+        naga::Statement::Switch { .. } | naga::Statement::Loop { .. } => false,
         _ => false,
     })
 }

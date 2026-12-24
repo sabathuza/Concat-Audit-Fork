@@ -16,6 +16,7 @@
 //! export asks for each one several frames running.
 
 use std::collections::{HashMap, VecDeque};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -86,6 +87,103 @@ pub(crate) fn fnv1a(bytes: &[u8]) -> u64 {
     hash
 }
 
+/// Whether a mask-cache directory is a real directory, not a symlink/reparse point.
+fn is_real_mask_directory(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes() & 0x400 != 0 {
+            return false;
+        }
+    }
+    true
+}
+
+/// Components from the nearest project cache root through this mask store.
+fn mask_directory_chain(path: &Path) -> Vec<PathBuf> {
+    let mut chain = Vec::new();
+    let mut current = path;
+    chain.push(current.to_path_buf());
+    while current.file_name().is_none_or(|name| name != "cache") {
+        let Some(parent) = current.parent() else {
+            break;
+        };
+        if parent == current {
+            break;
+        }
+        current = parent;
+        chain.push(current.to_path_buf());
+    }
+    chain.reverse();
+    chain
+}
+
+/// Existing cache components must all be real directories; do not follow a
+/// symlink in project/cache/masks or in a smart-stroke subdirectory.
+fn is_safe_mask_directory(path: &Path) -> bool {
+    let chain = mask_directory_chain(path);
+    chain.iter().all(|component| is_real_mask_directory(component))
+}
+
+/// Creates cache components one at a time, validating each before moving on.
+fn ensure_mask_directory(path: &Path) -> Result<(), String> {
+    for component in mask_directory_chain(path) {
+        match std::fs::symlink_metadata(&component) {
+            Ok(metadata) => {
+                if !metadata.is_dir() || metadata.file_type().is_symlink() {
+                    return Err(format!("refusing linked or non-directory mask cache {}", component.display()));
+                }
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::MetadataExt;
+                    if metadata.file_attributes() & 0x400 != 0 {
+                        return Err(format!("refusing reparse-point mask cache {}", component.display()));
+                    }
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::create_dir(&component)
+                    .map_err(|error| format!("could not create {}: {error}", component.display()))?;
+            }
+            Err(error) => return Err(format!("{}: {error}", component.display())),
+        }
+    }
+    Ok(())
+}
+
+/// A regular file entry, never a symlink or special file.
+fn is_regular_mask_file(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    metadata.is_file() && !metadata.file_type().is_symlink()
+}
+
+/// Writes a regenerable mask artifact without following a planted file link.
+/// Existing regular cache files are replaced; linked/special entries fail closed.
+fn write_mask_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {
+            std::fs::remove_file(path).map_err(|error| format!("{}: {error}", path.display()))?;
+        }
+        Ok(_) => return Err(format!("refusing linked or non-file mask artifact {}", path.display())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("{}: {error}", path.display())),
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|error| format!("could not create {} exclusively: {error}", path.display()))?;
+    file.write_all(bytes).map_err(|error| format!("could not write {}: {error}", path.display()))
+}
+
 /// One media file's masks, as found on disk when it was opened.
 #[derive(Clone, Debug)]
 pub struct MaskStore {
@@ -100,20 +198,30 @@ impl MaskStore {
     /// Reads the directory's names. A directory that is not there is a
     /// store with nothing in it, not an error.
     pub fn open(dir: &Path) -> MaskStore {
-        let mut times: Vec<u64> = std::fs::read_dir(dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|entry| {
-                let name = entry.file_name();
-                let name = name.to_str()?;
-                name.strip_suffix(".png")?.parse::<u64>().ok()
-            })
-            .collect();
+        let mut times: Vec<u64> = if is_safe_mask_directory(dir) {
+            std::fs::read_dir(dir)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(|entry| {
+                    let path = entry.path();
+                    if !is_regular_mask_file(&path) {
+                        return None;
+                    }
+                    let name = entry.file_name();
+                    let name = name.to_str()?;
+                    name.strip_suffix(".png")?.parse::<u64>().ok()
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         times.sort_unstable();
         times.dedup();
-        let model = std::fs::read_to_string(model_file(dir))
-            .ok()
+        let model_path = model_file(dir);
+        let model = is_safe_mask_directory(dir)
+            .then(|| is_regular_mask_file(&model_path).then(|| std::fs::read_to_string(&model_path).ok()).flatten())
+            .flatten()
             .map(|name| name.trim().to_owned())
             .filter(|name| !name.is_empty());
         MaskStore {
@@ -142,10 +250,8 @@ impl MaskStore {
         if self.model.is_some() {
             self.clear();
         }
-        std::fs::create_dir_all(&self.dir)
-            .map_err(|error| format!("could not create {}: {error}", self.dir.display()))?;
-        std::fs::write(model_file(&self.dir), name)
-            .map_err(|error| format!("could not write {}: {error}", self.dir.display()))?;
+        ensure_mask_directory(&self.dir)?;
+        write_mask_file(&model_file(&self.dir), name.as_bytes())?;
         self.model = Some(name.to_owned());
         Ok(())
     }
@@ -272,11 +378,9 @@ impl MaskStore {
     /// Writes a mask for `millis` and remembers it. Best effort on disk;
     /// in memory it is there either way, for the run that made it.
     pub fn put(&mut self, millis: u64, mask: &Mask) -> Result<(), String> {
-        std::fs::create_dir_all(&self.dir)
-            .map_err(|error| format!("could not create {}: {error}", self.dir.display()))?;
+        ensure_mask_directory(&self.dir)?;
         let file = mask_file(&self.dir, millis);
-        std::fs::write(&file, mask.to_png())
-            .map_err(|error| format!("could not write {}: {error}", file.display()))?;
+        write_mask_file(&file, &mask.to_png())?;
         if let Err(index) = self.times.binary_search(&millis) {
             self.times.insert(index, millis);
         }
@@ -289,6 +393,9 @@ impl MaskStore {
     /// Forgets every mask on disk and in memory, for a media file whose
     /// masks should be found again.
     pub fn clear(&mut self) {
+        if !is_safe_mask_directory(&self.dir) {
+            return;
+        }
         for &millis in &self.times {
             let file = mask_file(&self.dir, millis);
             let _ = std::fs::remove_file(&file);
@@ -397,6 +504,9 @@ fn resolved_cache() -> &'static Mutex<Recent<ResolvedKey, Arc<Mask>>> {
 
 /// The mask in `file`, from memory when it has been read before.
 fn load(file: &Path) -> Option<Arc<Mask>> {
+    if !is_regular_mask_file(file) {
+        return None;
+    }
     if let Some(hit) = mask_cache()
         .lock()
         .ok()

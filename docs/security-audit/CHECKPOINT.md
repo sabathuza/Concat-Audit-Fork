@@ -2043,3 +2043,22 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 4. Windows batch import count/size/deadline limits.
 5. Windows updater package-size ceiling (lower priority for a personal install).
 - macOS/Linux-specific build and runtime work remains out of scope unless a shared-code issue directly affects Android or Windows.
+
+## Follow-up — exact SVG resolver behavior and decode-path confirmation (2026-12-24 WIB)
+
+- Re-fetched current fork `main` source:
+  - `src/crates/concat-media/src/svg.rs` `b128fce00080b226db8928f4f1cfd00701da5e98`
+  - `src/crates/concat-media/src/probe.rs` `07725809d8f56e044b1bbb9c452d1111393d8d43`
+  - `src/crates/concat-media/src/decode.rs` `60c19c9a29b9938de072707ddc9fd5c1e6b47adb`
+- Independently fetched the exact locked dependency source from `linebender/resvg` tag `v0.48.1`: `crates/usvg/src/parser/image.rs`, blob `35a908b9bdd580aa9f6f636d3350299d936f4811`.
+- Exact dependency implementation confirms:
+  - `ImageHrefResolver::default_string_resolver()` is the default resolver.
+  - It calls `opts.get_abs_path(Path::new(href))`, checks `path.exists()`, then calls `std::fs::read(&path)`.
+  - It accepts supported image formats (JPEG, PNG, GIF, WebP, SVG/SVGZ) and rejects non-image file data.
+  - The source comment explicitly states local-file loading is allowed by default and usvg does not make network requests.
+- In Concat `svg.rs::draw()`, `resources_dir` is set to the parent of the selected SVG, and `Options::default()` retains that default resolver. No canonicalization, containment check, absolute-path rejection, or `..` traversal rejection is applied in Concat's wrapper.
+- `probe.rs::probe()` calls `svg::readable()` before FFmpeg opens the rendered PNG. `decode.rs::Decoder::open()` also calls `svg::readable()` and then opens the returned `drawn` path. Thus both import/probe and later decode/preview/export processing use the same external-image resolver.
+- Finding `MEDIA-SVG-LOCAL-READ-001` remains **CONFIRMED SOURCE-LEVEL LOCAL IMAGE FILE READ / USER-MEDIATED; OUTPUT DISCLOSURE NOT REPRODUCED**. An SVG selected/opened by the user can name an absolute or parent-traversal path to a supported local image outside its own directory; usvg reads that image and makes its pixels available to the rendered SVG. This is not arbitrary file read, does not establish access to non-image secrets, and does not automatically transmit data over a network.
+- Security impact for a personal-use installation depends on whether the user opens an untrusted SVG and whether the resulting preview/export is exposed to someone else. The most immediate impact is local embedding/display of an image the SVG author should not be able to reference outside its resource folder.
+- Recommended fix unchanged: custom resolver with canonicalized root and target, reject absolute paths and traversal, resolve symlinks before strict-child containment, allow only supported image formats, and preserve legitimate sibling-image references. Regression tests: sibling success, `../` rejection, absolute path rejection, symlink escape rejection, and nested SVG behavior.
+- **Validation limits:** source-level confirmation only. No Windows runtime test, crafted SVG PoC, local image fixture, preview/export inspection, symlink test, patch, build, or test execution was performed. Do not call this an end-to-end exploit reproduction.

@@ -323,3 +323,6 @@ PLAYBACK PCM follow-up: commit `ddea75f887c874e5d9d44116ca5209a72d74ef2d` makes 
 - **Impact / preconditions:** a local actor able to modify project cache entries and trigger stabilization could redirect motion-cache writes or cause the app to read external motion data. Not remote unauthenticated.
 - **Fork remediation:** commit `69596f59350315ab8d9b17d6ba27979ccc455b85` validates the project cache chain, rejects linked/non-regular motion files, and uses exclusive creation for the partial file before writing. Commit `2b85ef980961549f2a18d56fc15c25240c557540` adds Unix regression tests for a linked cache root and linked partial file. Latest `store.rs` blob: `1776f9b7484f1d10d5f43ffe40f79a789a246f9a`.
 - **Limitations:** path-based validation is not descriptor-relative and concurrent replacement remains possible. Parent project root is assumed to be the user-selected project folder. Tests/build/format/runtime have not been run.
+
+
+REVERSE follow-up: commit `5405a2f9ad76c8d71a4c361ed6b5f8491529e8be` reserves the mux output before mixing begins and releases it only when the mux writer is ready, avoiding a `String`-to-media-error conversion mismatch in the chained result. Latest `reverse.rs` blob: `12fbf6e3f61df41ed11d99343d7d24c221ffc255`. Not executed.

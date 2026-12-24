@@ -656,6 +656,52 @@ mod tests {
         assert_ne!(in_passes("2"), in_passes("4"), "another size of picture");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn card_cache_refuses_a_symlinked_directory() {
+        use std::os::unix::fs::symlink;
+        let root = scratch("linked-root");
+        let outside = scratch("outside-root");
+        let sentinel = outside.join("sentinel");
+        std::fs::write(&sentinel, b"keep").expect("sentinel");
+        let linked = root.join("cards");
+        symlink(&outside, &linked).expect("directory symlink");
+        assert!(still_in(&linked).is_err(), "a linked cache is refused");
+        assert_eq!(std::fs::read(&sentinel).expect("sentinel remains"), b"keep");
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn still_replaces_a_symlink_without_following_its_target() {
+        use std::os::unix::fs::symlink;
+        let dir = scratch("linked-still");
+        let victim = dir.join("victim");
+        std::fs::write(&victim, b"do not overwrite").expect("victim");
+        symlink(&victim, dir.join("still.jpg")).expect("still symlink");
+        let still = still_in(&dir).expect("the still");
+        assert_eq!(std::fs::read(&victim).expect("victim remains"), b"do not overwrite");
+        assert_eq!(std::fs::read(&still).expect("new still"), STILL);
+        assert!(!std::fs::symlink_metadata(&still).expect("metadata").file_type().is_symlink());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn writing_a_card_does_not_follow_the_predictable_part_symlink() {
+        use std::os::unix::fs::symlink;
+        let dir = scratch("linked-part");
+        let victim = dir.join("victim");
+        std::fs::write(&victim, b"do not overwrite").expect("victim");
+        let target = dir.join("card.jpg");
+        symlink(&victim, target.with_extension("jpg.part")).expect("part symlink");
+        write_card(&Frame::transparent(2, 2), &target).expect("card writes");
+        assert_eq!(std::fs::read(&victim).expect("victim remains"), b"do not overwrite");
+        assert!(is_regular_card_file(&target), "the published card is a regular file");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Pruning sweeps away a card no package draws any more and leaves the
     /// cards that are current, the still and anything else in the folder.
     #[test]

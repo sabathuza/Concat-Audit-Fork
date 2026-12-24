@@ -610,12 +610,19 @@ fn replace_appimage_at(package: &Path, target: &Path) -> Result<(), String> {
         for _ in 0..128 {
             let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
             let mut temporary_name = name.to_os_string();
-            temporary_name.push(format!(".concat-update-{}-{sequence}.tmp", std::process::id()));
+            temporary_name.push(format!(
+                ".concat-update-{}-{sequence}.tmp",
+                std::process::id()
+            ));
             let path = parent.join(temporary_name);
-            match std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&path)
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o700);
+            }
+            match options.open(&path)
             {
                 Ok(file) => {
                     reserved = Some((path, file));
@@ -640,7 +647,9 @@ fn replace_appimage_at(package: &Path, target: &Path) -> Result<(), String> {
             use std::os::unix::fs::PermissionsExt;
             output
                 .set_permissions(std::fs::Permissions::from_mode(0o755))
-                .map_err(|error| format!("could not mark {} executable: {error}", staged.display()))?;
+                .map_err(|error| {
+                    format!("could not mark {} executable: {error}", staged.display())
+                })?;
         }
         output
             .sync_all()
@@ -995,9 +1004,20 @@ mod tests {
 
         replace_appimage_at(&package, &target).expect("replace safely");
 
-        assert_eq!(std::fs::read(&target).expect("new target"), b"new verified appimage");
-        assert_eq!(std::fs::read(&victim).expect("victim unchanged"), b"keep these bytes");
-        assert!(std::fs::symlink_metadata(&planted).expect("planted link remains").file_type().is_symlink());
+        assert_eq!(
+            std::fs::read(&target).expect("new target"),
+            b"new verified appimage"
+        );
+        assert_eq!(
+            std::fs::read(&victim).expect("victim unchanged"),
+            b"keep these bytes"
+        );
+        assert!(
+            std::fs::symlink_metadata(&planted)
+                .expect("planted link remains")
+                .file_type()
+                .is_symlink()
+        );
     }
 
     #[test]

@@ -112,7 +112,7 @@ fn opening_through_an_in_root_symlink_adopts_the_canonical_project_path() {
     let canonical_text = canonical.to_string_lossy().into_owned();
     assert_eq!(api.sessions.len(), 1);
     let session = api.sessions.get(&key_of(&canonical_text)).expect("canonical session");
-    assert_eq!(session.path(), canonical_text);
+    assert_eq!(session.path(), canonical_text.as_str());
     assert_eq!(api.open.holder(&canonical_text), Some(Holder::Api));
 }
 

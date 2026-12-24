@@ -467,7 +467,7 @@ fn footage(
     let end = request.span.map(|(start, duration)| start + duration);
     let mut decoder =
         Decoder::open(&request.media_path, &options).map_err(|error| error.to_string())?;
-    let _partial_video_reservation = reserve_partial(&partial_video)?;
+    let partial_video_reservation = reserve_partial(&partial_video)?;
     let mut encoder = Encoder::create(
         &partial_video,
         width,
@@ -491,6 +491,9 @@ fn footage(
         },
     )
     .map_err(|error| error.to_string())?;
+    // FFmpeg now owns the output handle; release the exclusive reservation
+    // before the completed file is renamed into place.
+    drop(partial_video_reservation);
     let encoded = (|| -> Result<(), Halt> {
         let mut count = 0u64;
         // Where the time went, said once at the end: the model is nine

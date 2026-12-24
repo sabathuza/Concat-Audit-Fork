@@ -117,3 +117,27 @@ The fork's `src/crates/concat-host/src/packs.rs` and `src/crates/concat-server/s
 ## Evidence and confidence
 
 All items above are static source observations from GitHub file contents at the recorded blob SHAs. They are not dynamic test results, a full independent build, or proof of absence of other vulnerabilities. This follow-up is deliberately separated from the v0.2.14 APK assessment where current-main code could differ.
+
+
+## 8. Critical scope correction after resolving the v0.2.14 tag tree
+
+The tag was resolved through Git's ref/commit/tree endpoints:
+- Tag: `v0.2.14`
+- Commit: `ef21b1520bb72fd49f6db26191f80784f0ab491f`
+- Commit date: `2026-12-07T15:39:25Z`
+- Tree: `63e2a5246ec5c7ce2520a5d015efdc81f51d4760`
+- GitHub's commit verification object reports `verified: false`, reason `unsigned`.
+
+The recursive tree for this tag does **not** contain:
+- `src/crates/concat-host/src/account.rs`
+- `src/crates/concat-host/src/packs.rs`
+
+Those files exist on the current upstream `main` branch and were also present in the fork's current `main`, but they must not be attributed to the v0.2.14 release. The v0.2.14 host tree instead includes `session.rs`, `net.rs`, `route.rs`, `models.rs`, `updates.rs`, and other modules. The v0.2.14 server does contain `concat-server/src/lib.rs` and `discovery.rs`.
+
+This means the earlier checkpoint's account/token/Hub and effect-pack conclusions need to be treated as **current-main review only**, not confirmed release-v0.2.14 APK source findings. The source paths in the original checkpoint must be re-audited against the tag tree before any conclusion is attached to that APK. This is a material scope correction, not a cosmetic naming change.
+
+The exact tag's `src/crates/concat-host/src/net.rs` was fetched successfully (blob `faf1eb2ecf1625100aa15d565725606c9cd024d0`). It documents a centralized network layer used for models, sounds, update checks, and manifests; it distinguishes system+shipped certificate roots (`Trust::System`) from shipped roots alone (`Trust::Shipped`) for manifests that vouch for downloads. The exact tag's `src/crates/concat-host/src/route.rs` (blob `d419250a7933b7cf91c1a5095d839a6eb9785cff`) describes proxy selection from environment/system settings and bypass for loopback. These are the correct v0.2.14 network source files to trace next.
+
+The exact tag's `src/crates/concat-server/src/lib.rs` blob is `b9095ad49b064675974bf2a05db4db8395dfe2ea`; it documents token-authenticated JSON-RPC over TCP/Unix sockets and explicitly states TCP has no encryption, with non-loopback binds intended to sit behind an encrypted transport. The exact tag's `discovery.rs` blob is `aba0c6abf1d9a954f7befd2d6e1dfdfd931d30d4`.
+
+Until the Android entry points and call sites are traced at the exact tag commit, the v0.2.14-specific status for Hub login, effect packs, and non-loopback MCP exposure remains **NOT VERIFIED**.

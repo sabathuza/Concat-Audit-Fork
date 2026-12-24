@@ -18,6 +18,10 @@ name: Mirror models
 # engine's table beside it, and uploads the patch as an artifact for a
 # maintainer to commit. Until that lands, the app refuses the download:
 # a row with no digest is a model nobody can check.
+# Default token scope is read-only; the model publisher opts into write explicitly.
+permissions:
+  contents: read
+
 on:
   workflow_dispatch:
     inputs:

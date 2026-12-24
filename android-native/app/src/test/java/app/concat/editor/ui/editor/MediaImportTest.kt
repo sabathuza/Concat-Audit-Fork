@@ -50,6 +50,36 @@ class MediaImportTest {
     }
 
     @Test
+    fun closeFailureAlsoRemovesTheNewTarget() {
+        val directory = Files.createTempDirectory("concat-media-import-test").toFile()
+        try {
+            val stream = object : InputStream() {
+                override fun read(): Int = -1
+
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int = -1
+
+                override fun close() {
+                    throw IOException("injected close failure")
+                }
+            }
+
+            try {
+                copyToMediaDirectory(stream, directory, "clip.mp4")
+                throw AssertionError("close should fail")
+            } catch (expected: IOException) {
+                assertEquals("injected close failure", expected.message)
+            }
+
+            assertTrue(
+                "a close failure must not leave the newly-created target",
+                directory.listFiles().orEmpty().isEmpty(),
+            )
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun repeatedDisplayNamesCreateDistinctFiles() {
         val directory = Files.createTempDirectory("concat-media-import-test").toFile()
         try {

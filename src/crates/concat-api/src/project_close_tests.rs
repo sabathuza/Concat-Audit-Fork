@@ -110,9 +110,9 @@ fn opening_through_an_in_root_symlink_adopts_the_canonical_project_path() {
     api.open(&alias.to_string_lossy()).expect("opens through alias");
 
     let canonical_text = canonical.to_string_lossy().into_owned();
-    let alias_text = alias.to_string_lossy().into_owned();
-    assert!(api.sessions.contains_key(&key_of(&canonical_text)));
-    assert!(!api.sessions.contains_key(&key_of(&alias_text)));
+    assert_eq!(api.sessions.len(), 1);
+    let session = api.sessions.get(&key_of(&canonical_text)).expect("canonical session");
+    assert_eq!(session.path(), canonical_text);
     assert_eq!(api.open.holder(&canonical_text), Some(Holder::Api));
 }
 

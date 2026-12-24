@@ -289,18 +289,28 @@ pub fn builtin() -> Vec<TextPreset> {
 /// skipped: one broken preset should not empty the page.
 pub fn user(dirs: &AppDirs) -> Vec<TextPreset> {
     let mut found = Vec::new();
-    let Ok(entries) = std::fs::read_dir(dir(dirs)) else {
+    let presets = dir(dirs);
+    if !is_real_fonts_directory(&presets) {
+        return found;
+    }
+    let Ok(entries) = std::fs::read_dir(&presets) else {
         return found;
     };
     let mut paths: Vec<PathBuf> = entries
         .flatten()
         .map(|entry| entry.path())
         .filter_map(|path| {
-            if path.is_dir() {
+            let metadata = std::fs::symlink_metadata(&path).ok()?;
+            if metadata.is_dir() && !metadata.file_type().is_symlink() {
                 let inner = path.join("preset.toml");
-                inner.is_file().then_some(inner)
+                is_regular_font_file(&inner).then_some(inner)
+            } else if metadata.is_file()
+                && !metadata.file_type().is_symlink()
+                && path.extension().and_then(|e| e.to_str()) == Some("toml")
+            {
+                Some(path)
             } else {
-                (path.extension().and_then(|e| e.to_str()) == Some("toml")).then_some(path)
+                None
             }
         })
         .collect();
@@ -314,6 +324,9 @@ pub fn user(dirs: &AppDirs) -> Vec<TextPreset> {
 }
 
 fn read(path: &Path) -> Option<TextPreset> {
+    if !is_regular_font_file(path) {
+        return None;
+    }
     let text = std::fs::read_to_string(path).ok()?;
     parse(&text, path.parent()).map(|(_, preset)| preset)
 }
@@ -393,15 +406,55 @@ pub fn fonts_dir(dirs: &AppDirs) -> PathBuf {
     dirs.config.join("fonts")
 }
 
+/// A regular file entry, not a symlink or special file.
+fn is_regular_font_file(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else { return false };
+    metadata.is_file() && !metadata.file_type().is_symlink()
+}
+
+/// The final font/preset library directory must be real, not linked.
+fn is_real_fonts_directory(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else { return false };
+    if !metadata.is_dir() || metadata.file_type().is_symlink() { return false; }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes() & 0x400 != 0 { return false; }
+    }
+    true
+}
+
+fn ensure_fonts_directory(path: &Path) -> Option<()> {
+    std::fs::create_dir_all(path).ok()?;
+    is_real_fonts_directory(path).then_some(())
+}
+
 /// Copies a font file into [`fonts_dir`], unless one of that name is there
 /// already, and says where it landed. None when it cannot be copied.
 pub fn install_font_file(dirs: &AppDirs, source: &Path) -> Option<PathBuf> {
+    use std::io::Write;
     let name = source.file_name()?;
     let fonts = fonts_dir(dirs);
+    ensure_fonts_directory(&fonts)?;
     let installed = fonts.join(name);
-    if !installed.is_file() {
-        std::fs::create_dir_all(&fonts).ok()?;
-        std::fs::copy(source, &installed).ok()?;
+    match std::fs::symlink_metadata(&installed) {
+        Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {
+            return Some(installed);
+        }
+        Ok(_) => return None,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return None,
+    }
+    let mut input = std::fs::File::open(source).ok()?;
+    let mut output = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&installed)
+        .ok()?;
+    if std::io::copy(&mut input, &mut output).and_then(|_| output.flush()).is_err() {
+        drop(output);
+        let _ = std::fs::remove_file(&installed);
+        return None;
     }
     Some(installed)
 }
@@ -410,13 +463,17 @@ pub fn install_font_file(dirs: &AppDirs, source: &Path) -> Option<PathBuf> {
 /// font picker offers beyond the bundled face and the system's, in the
 /// order the files are found. A file that is not a font is passed over.
 pub fn installed_fonts(dirs: &AppDirs) -> Vec<(String, String)> {
-    let Ok(entries) = std::fs::read_dir(fonts_dir(dirs)) else {
+    let fonts = fonts_dir(dirs);
+    if !is_real_fonts_directory(&fonts) {
+        return Vec::new();
+    }
+    let Ok(entries) = std::fs::read_dir(&fonts) else {
         return Vec::new();
     };
     let mut paths: Vec<PathBuf> = entries
         .filter_map(Result::ok)
         .map(|entry| entry.path())
-        .filter(|path| path.is_file())
+        .filter(|path| is_regular_font_file(path))
         .collect();
     paths.sort();
     let mut out = Vec::new();

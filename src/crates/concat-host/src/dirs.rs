@@ -157,11 +157,37 @@ fn move_data(from: &Path, to: &Path) {
     }
     for name in DATA_FOLDERS {
         let (old, new) = (from.join(name), to.join(name));
-        if old.is_dir() && !new.exists() {
-            let _ = std::fs::create_dir_all(to);
-            let _ = std::fs::rename(&old, &new);
+        // Do not migrate a directory symlink/junction: the new app would
+        // subsequently treat its target as app-owned writable storage.
+        if !is_real_directory(&old) {
+            continue;
+        }
+        // symlink_metadata also treats a dangling destination link as
+        // occupied; Path::exists() would incorrectly report it absent.
+        if std::fs::symlink_metadata(&new).is_ok() {
+            continue;
+        }
+        let _ = std::fs::create_dir_all(to);
+        let _ = std::fs::rename(&old, &new);
+    }
+}
+
+fn is_real_directory(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return false;
         }
     }
+    true
 }
 
 /// Moves the folder the former identifier named, beside `folder`, to
@@ -339,6 +365,31 @@ mod tests {
         // Run again, nothing changes; and a folder already there is left be.
         adopt(&folder);
         assert!(folder.join("settings.json").is_file());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn migration_does_not_adopt_a_symlinked_data_folder() {
+        use std::os::unix::fs::symlink;
+
+        let root = std::env::temp_dir().join(format!("concat-dirs-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (roaming, local, outside) = (root.join("roaming"), root.join("local"), root.join("outside"));
+        std::fs::create_dir_all(&roaming).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let victim = outside.join("important.bin");
+        std::fs::write(&victim, b"must remain").unwrap();
+        symlink(&outside, roaming.join("whisper-models")).unwrap();
+
+        move_data(&roaming, &local);
+
+        assert!(std::fs::symlink_metadata(roaming.join("whisper-models"))
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert!(!local.join("whisper-models").exists());
+        assert_eq!(std::fs::read(&victim).unwrap(), b"must remain");
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -44,3 +44,19 @@ internal fun copyToMediaDirectory(
         throw error
     }
 }
+
+/**
+ * Keeps a copied file only when the operation has successfully adopted it.
+ * On failure or cancellation, removes only this newly-created file.
+ */
+internal suspend fun <T> withFileCleanupOnFailure(
+    file: File,
+    action: suspend (File) -> T,
+): T {
+    return try {
+        action(file)
+    } catch (error: Throwable) {
+        file.delete()
+        throw error
+    }
+}

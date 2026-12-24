@@ -291,3 +291,35 @@ fn a_symlink_inside_the_root_cannot_open_a_project_outside_it() {
     );
     assert_eq!(api.open.holder(&outside), None);
 }
+
+#[test]
+fn an_empty_write_root_is_normalized_to_the_current_directory() {
+    let (mut api, _scratch) = scratch_api();
+    let cwd = std::env::current_dir()
+        .expect("current directory")
+        .canonicalize()
+        .expect("canonical current directory");
+
+    api.restrict_writes_to(vec![PathBuf::new()]);
+
+    assert_eq!(api.roots(), &[cwd]);
+    assert!(
+        api.roots().iter().all(|root| !root.as_os_str().is_empty()),
+        "an empty path must never become an unrestricted prefix"
+    );
+}
+
+#[test]
+fn a_relative_nonexistent_write_root_is_resolved_from_the_current_directory() {
+    let (mut api, _scratch) = scratch_api();
+    let cwd = std::env::current_dir()
+        .expect("current directory")
+        .canonicalize()
+        .expect("canonical current directory");
+    let relative = PathBuf::from(".concat-audit-root-that-does-not-exist");
+
+    api.restrict_writes_to(vec![relative]);
+
+    assert!(api.roots()[0].is_absolute());
+    assert!(api.roots()[0].starts_with(cwd));
+}

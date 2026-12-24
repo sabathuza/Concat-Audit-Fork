@@ -1082,4 +1082,18 @@ A CI governance issue was also hardened. The pinned contributor-assistant action
 A follow-up shader regression case was added for `break if 1 == 2` in the loop continuing block, so the new constant evaluator is exercised through both ordinary `if` and `break_if` exit checks. Commit: 1db1604e87c6a9d9d86720bba8fb2c33ebf4e374. Still unrun.
 ### Android Auto Backup data-scope finding (upstream v0.2.14)
 
-The exact v0.2.14 base manifest omits allowBackup, fullBackupContent and dataExtractionRules; absent a merged-manifest override, Android defaults allowBackup to true. The merged manifest was not inspected. ConcatApplication.kt stores projects in getExternalFilesDir(null)/Concat (fallback filesDir/Concat) and picked media in filesDir/media. Android Auto Backup includes internal files and app-specific external files by default when the user has device backup enabled, subject to its documented 25 MB per-app quota. This may back up some project/media data to the user's Google account and transfer it to a new device. Recorded as ANDROID-BACKUP-001: privacy/retention policy decision, not evidence of unauthorized access or a runtime exfiltration vulnerability. Decide whether projects should back up and whether media/logs should be excluded. No runtime backup/restore test was run. Source blobs: manifest 8c6279c76ebd0d30c26fd400b10f7e0fcaeba757; ConcatApplication.kt 9d6c2fdc47ec40041d6054243407a29fdf63bad9. Android documentation: Auto Backup defaults and included directories. 
+The exact v0.2.14 base manifest omits allowBackup, fullBackupContent and dataExtractionRules; absent a merged-manifest override, Android defaults allowBackup to true. The merged manifest was not inspected. ConcatApplication.kt stores projects in getExternalFilesDir(null)/Concat (fallback filesDir/Concat) and picked media in filesDir/media. Android Auto Backup includes internal files and app-specific external files by default when the user has device backup enabled, subject to its documented 25 MB per-app quota. This may back up some project/media data to the user's Google account and transfer it to a new device. Recorded as ANDROID-BACKUP-001: privacy/retention policy decision, not evidence of unauthorized access or a runtime exfiltration vulnerability. Decide whether projects should back up and whether media/logs should be excluded. No runtime backup/restore test was run. Source blobs: manifest 8c6279c76ebd0d30c26fd400b10f7e0fcaeba757; ConcatApplication.kt 9d6c2fdc47ec40041d6054243407a29fdf63bad9. Android documentation: Auto Backup defaults and included directories.
+
+### Android media adoption cleanup — expanded (current fork/main)
+
+The complete-copy orphan gap is now addressed at the call sites, not by a blind media-directory sweep:
+
+- Replace, cover-picture, import, overlay-import and subtitle-import now perform copy and adoption inside the same IO context.
+- A newly copied file is deleted if the adoption operation fails or the coroutine is already cancelled before adoption.
+- Successful imports are retained because the project now references the media; successful subtitle imports are deleted after parsing because captions are materialized into the project.
+- Cleanup failures are attached as suppressed IOExceptions rather than silently ignored.
+- JVM tests cover adoption failure, cancellation during adoption, and retention on success, in addition to partial stream/close failure and duplicate names.
+
+Commits: 8ead619c9e52d91d46248d01fa87584168bc521b (cleanup helper), 5dae74ffacbe363d22675a711096da5ad9949289 (call sites), 245eb9fb3203f15c1bfdb7eeebc6c74f2062b825 (tests). Follow-up cleanup error reporting is in the latest MediaImport helper commit.
+
+The tests have not been run. This is a source-level fix only. It intentionally does not delete complete files after a successful project import, even if later timeline placement fails, because the project media bin already references them.

@@ -260,6 +260,7 @@ pub fn prepare(dir: &Path, source: &Path) -> Result<Sound, String> {
     let file = free_name(dir, &stem, &extension);
     let target = dir.join(&file);
     let copied = (|| {
+        use std::io::Write;
         let mut input = std::fs::File::open(source)
             .map_err(|error| format!("could not read {}: {error}", source.display()))?;
         let mut output = std::fs::OpenOptions::new()

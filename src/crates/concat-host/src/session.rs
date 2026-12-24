@@ -167,7 +167,7 @@ impl Session {
             // The file as this open found it, kept before any save of this
             // run can replace it.
             if file.is_file()
-                && let Err(error) = std::fs::copy(&file, opened_copy_path(root))
+                && let Err(error) = projects::copy_whole(&file, &opened_copy_path(root))
             {
                 log::warn!(
                     "project: keeping a copy of the document as opened failed: {error}; it opens all the same"

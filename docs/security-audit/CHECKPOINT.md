@@ -1505,3 +1505,14 @@ REVERSE follow-up: `5405a2f9ad76c8d71a4c361ed6b5f8491529e8be` reserves mux outpu
 - **Risks/blockers:** several new patches rely on path-based metadata checks and do not fully eliminate concurrent replacement; FFmpeg/audio writers reopen reserved pathnames; Windows behavior remains untested; recording creation now refuses existing destinations; Tripwire exclusive marker creation may alter stale/concurrent marker behavior.
 - **Ongoing:** audit remaining repository filesystem sinks; review cross-process partial-file and retry behavior; prepare a reproducible verification matrix once a Rust/Android toolchain is available.
 - **Next work queue:** inspect remaining `concat-host` modules and app-layer file selection/callers; review the new helpers for compile/API compatibility; run `cargo fmt`, focused crate tests, workspace tests/clippy, Android Gradle checks, and platform-specific symlink regressions when tooling is available.
+
+
+## Checkpoint — 2026-12-24 — ACCOUNT-TOKEN-SYMLINK-READ-001
+
+- **Status:** `K:49-1-0-1-0` — fork source-level unsafe read confirmed; hardening and regression test committed; upstream provenance unverified; verification pending.
+- **Finding:** `ACCOUNT-TOKEN-SYMLINK-READ-001`; token loading followed a linked file path.
+- **Evidence:** fork pre-patch `src/crates/concat-host/src/account.rs` blob `4523b15e9b2e5cc3712926d77c4298a61f1fb878`; upstream equivalent module/path not established.
+- **Patch:** `3e3f9f57111ec4f1650f088e73ef03ae62bd89c1`; latest source blob `50803fdd403cd5a7ad58d18a15a8435f409dbec1`.
+- **Completed:** regular-file/symlink/reparse-point checks before credential read; Unix regression test defined.
+- **Not completed:** upstream provenance search, tests/build/fmt/runtime, parent config directory and concurrent replacement hardening.
+- **Next queue:** inspect remaining app-layer and host filesystem callsites; determine whether the token-store read behavior exists under another upstream module name.

@@ -216,11 +216,50 @@ fn saving_an_already_open_project_outside_new_write_roots_is_refused() {
         path: path.clone(),
         name: None,
     })));
-    assert_eq!(api.open.holder(&path), Some(Holder::Api), "failed save keeps the session held");
+    assert_eq!(
+        api.open.holder(&path),
+        Some(Holder::Api),
+        "failed save keeps the session held"
+    );
     assert!(refused(api.dispatch(Request::ProjectClose {
         path: path.clone(),
         save: true,
     })));
-    assert_eq!(api.open.holder(&path), Some(Holder::Api), "failed close-save keeps the session held");
+    assert_eq!(
+        api.open.holder(&path),
+        Some(Holder::Api),
+        "failed close-save keeps the session held"
+    );
+}
+
+/// The guard must still permit the normal project lifecycle under an
+/// explicitly configured write root.
+#[test]
+fn a_project_inside_write_roots_can_be_created_opened_saved_and_closed() {
+    let (mut api, scratch) = scratch_api();
+    let allowed = scratch.path().join("allowed");
+    std::fs::create_dir(&allowed).expect("allowed root");
+    api.restrict_writes_to(vec![allowed.clone()]);
+
+    answered(api.dispatch(Request::ProjectCreate {
+        location: allowed.to_string_lossy().into_owned(),
+        name: "Inside".to_owned(),
+        video: None,
+    }));
+    let path = allowed.join("Inside").to_string_lossy().into_owned();
+
+    answered(api.dispatch(Request::ProjectSave {
+        path: path.clone(),
+        name: None,
+    }));
+    answered(api.dispatch(Request::ProjectClose {
+        path: path.clone(),
+        save: true,
+    }));
+    answered(api.dispatch(Request::ProjectOpen { path: path.clone() }));
+    answered(api.dispatch(Request::ProjectClose {
+        path,
+        save: false,
+    }));
 }
 

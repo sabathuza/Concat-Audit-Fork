@@ -664,3 +664,46 @@ This correction supersedes any implication that current-main `account.rs`/`packs
 5. Verify exact ureq 2.12.1 redirect semantics from crate source or isolated tests; include HTTPS downgrade and cross-origin Authorization behavior.
 6. Continue verifying server UI non-loopback warning/confirmation and Windows discovery-file ACL/race behavior.
 7. No application code, workflow, or test files were changed in this review. No build, unit test, Android device test, or GPU runtime test was run.
+
+
+## Additional review — 2026-12-24 (WIB), ureq redirects, Automation UI, Android media retention
+
+### ureq 2.12.1 redirect semantics — resolved from exact locked source
+- Sources: `src/Cargo.lock` pins `ureq 2.12.1` for the Concat host path; exact upstream source reviewed at tag `algesten/ureq 2.12.1`, files `src/agent.rs` and `src/unit.rs`.
+- `AgentBuilder::new()` defaults to a maximum of 5 redirects, `RedirectAuthHeaders::Never`, and `https_only: false`. Concat's `net::agent()` sets connect/read timeouts and TLS config but does not override these three redirect settings.
+- The redirect implementation explicitly strips `Authorization` (and `Cookie`) from redirected requests under the default `Never` policy. This prevents the Hub Bearer token supplied by `account.rs` from being forwarded to a redirect target, including a different host.
+- ureq does **not** enforce HTTPS-only by default. Therefore an HTTPS request may follow a redirect to HTTP unless the caller configures `https_only(true)`. In this app's current wrapper, that downgrade is possible, but the default redirect policy removes Authorization before following it. Do not describe this as a confirmed Bearer-token leak.
+- Method handling in ureq 2.12.1: 301/302/303 changes non-GET/HEAD requests to GET; 307/308 preserves the method only for GET/HEAD/OPTIONS/TRACE, and the source explicitly notes that 307/308 are not followed for methods with a body (including POST). This reduces risk of silently replaying an authenticated POST body through redirects.
+- Classification: `NET-REDIR-001` **resolved** for credential-forwarding behavior; residual transport-hardening recommendation remains to use `https_only(true)` for Hub traffic and/or reject non-HTTPS Hub base URLs. Existing `CFG-NET-001` remains the stronger conditional risk: if a user deliberately configures `CONCAT_HUB=http://...`, the initial authenticated request itself can carry Bearer credentials over plaintext.
+- No redirect harness or runtime request test was run; conclusion is based on the exact dependency source corresponding to the lockfile.
+
+### Automation Server external-address warning — informational, not a gate
+- Source: `src/crates/concat/ui/dialogs/settings.slint`, Automation page (current fork/main).
+- When `server-local` is false, the UI renders a danger-styled warning with the localized `settings.exposedAddressWarning` text and a `This computer only` button that changes the host back to `127.0.0.1`.
+- The Apply button remains separately available and its enabled state is driven by valid/pending input; there is no separate acknowledgement checkbox, modal confirmation, or requirement to press the loopback button before applying a non-loopback address in the inspected UI path.
+- Classification: this is a visible warning with a safe shortcut, not a hidden bind and not a mandatory confirmation gate. Users can still intentionally apply a non-loopback address. The server's token is required, but TCP is plaintext; network exposure remains a conditional configuration risk.
+- Finding: `MCP-UI-001` — **UX/security hardening**: consider a one-time explicit acknowledgement or safer default/stronger copy before applying a non-loopback bind. No source change made.
+
+### Android media import retention — project deletion does not clean imported source copies
+- Sources: `EditorViewModel.kt`, `ConcatApplication.kt`, `ConcatApi.kt`, `src/crates/concat-api/src/lib.rs`, `src/crates/concat/src/studio/project_files.rs`, `ProjectsScreen.kt` (current fork/main).
+- Normal Android media import uses `copyIn(uri)` to copy provider content into `filesDir/media/`; the API then calls `media::probe(file)` and stores the resulting file path in the project's media document. The imported file is not copied into the project folder by the inspected API import path.
+- The projects screen's delete operation closes the project and deletes only `File(project.path).deleteRecursively()`. It does not delete the source copy under the app-wide `filesDir/media/` directory.
+- No safe reference-counted or age-based cleanup of these imported media copies was located in the inspected Android import/project-delete flow. This means copies can remain after the project that first imported them is deleted. This can consume internal app storage and retain personal media longer than the user expects.
+- This behavior may support reuse of one media path by multiple projects, so deleting a file just because one project is removed would be unsafe. A correct cleanup design must account for all open/recent projects, templates, in-progress imports, and active operations, or provide a user-visible storage manager with explicit confirmation.
+- SubRip import is a separate flow and deletes its temporary copy in a `finally` block after captions are imported. Do not conflate that temporary-file lifecycle with normal media imports.
+- Classification: `ANDROID-MEDIA-RETENTION-001` — **confirmed retention behavior / privacy and storage hygiene concern**, not cross-app data exposure. App-private `filesDir` storage limits access by other ordinary apps; uninstall/app-data clear removes app-private files.
+- Functional consideration: because the project document stores paths under app-private `filesDir/media`, copying only the project folder to another device does not necessarily bring its source media along. This should be evaluated as a portability/backup design issue, not automatically a security vulnerability.
+
+## Findings register update
+- `NET-REDIR-001` — resolved at source level: ureq 2.12.1 defaults to stripping Authorization/Cookie on redirects; HTTPS downgrade is not blocked by default but does not forward Bearer under the default auth policy. Runtime redirect harness remains unrun.
+- `MCP-UI-001` — confirmed UI behavior: non-loopback bind shows a warning and a loopback shortcut, but no mandatory acknowledgement gate was found.
+- `ANDROID-MEDIA-RETENTION-001` — confirmed: normal imported source files are kept in app-wide private media storage and project deletion removes only the project directory; safe reference-aware cleanup is not present in the reviewed flow.
+
+## Next queue (updated)
+1. Prioritize the confirmed shader loop termination flaw: add regression tests for conditional `break_if`, branch-local breaks, and switch-local breaks; choose conservative loop policy before patching.
+2. Design an Android media storage manager/reference-aware cleanup policy; do not delete media on single-project deletion without proving no other project references it.
+3. Evaluate portability: export/backup a project with its imported media or relink missing app-private media on restore.
+4. Consider enforcing HTTPS-only for Hub requests and rejecting non-HTTPS `CONCAT_HUB` in production configuration; preserve HTTP only for explicit test fixtures.
+5. Consider explicit acknowledgement before applying non-loopback Automation Server binds, or retain the current warning but document the plaintext exposure clearly.
+6. Continue Windows discovery-file ACL and multi-instance race review; no Windows runtime test was run.
+7. No application source, workflow, or test files were changed in this review. No build, unit test, Android device test, or GPU runtime test was run.

@@ -864,8 +864,14 @@ mod tests {
             &mut |_, _| {},
         )
         .expect_err("symlinked update directory must be refused");
-        assert!(error.to_string().contains("not a real update staging directory"));
-        assert_eq!(std::fs::read(&victim).expect("victim unchanged"), b"keep these bytes");
+        assert!(matches!(
+            error,
+            Halt::Failed(message) if message.contains("not a real update staging directory")
+        ));
+        assert_eq!(
+            std::fs::read(&victim).expect("victim unchanged"),
+            b"keep these bytes"
+        );
     }
 
     #[test]

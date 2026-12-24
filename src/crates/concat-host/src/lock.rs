@@ -245,14 +245,32 @@ fn open_lock_file(path: &Path) -> std::io::Result<File> {
 
     let file = options.open(path)?;
 
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if file.metadata()?.nlink() > 1 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "the project lock file has multiple hard links",
+            ));
+        }
+    }
+
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
         use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
-        if file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        let metadata = file.metadata()?;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
                 "the project lock path is a reparse point",
+            ));
+        }
+        if metadata.number_of_links() > 1 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "the project lock file has multiple hard links",
             ));
         }
     }
@@ -293,6 +311,26 @@ mod tests {
         assert!(!scratch.path().join(FILE).exists(), "the file goes with it");
         let again = ProjectLock::acquire(scratch.path(), "api").expect("free again");
         drop(again);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_hard_link_at_the_lock_path_is_refused_without_touching_its_target() {
+        let folder = tempfile::tempdir().expect("project folder");
+        let outside = tempfile::tempdir().expect("outside folder");
+        let victim = outside.path().join("important.txt");
+        std::fs::write(&victim, b"keep this content").expect("victim");
+        let lock_path = folder.path().join(FILE);
+        std::fs::hard_link(&victim, &lock_path).expect("plant lock hard link");
+
+        assert!(
+            ProjectLock::acquire(folder.path(), "api").is_err(),
+            "a project lock must never truncate a multiply-linked file"
+        );
+        assert_eq!(
+            std::fs::read(&victim).expect("victim remains"),
+            b"keep this content"
+        );
     }
 
     #[cfg(unix)]

@@ -1703,3 +1703,13 @@ REVERSE follow-up: `5405a2f9ad76c8d71a4c361ed6b5f8491529e8be` reserves mux outpu
 - `ANDROID-IMPORT-RESOURCE-001` remains a low-severity candidate pending engine call-chain and product-limit review; do not describe it as remotely exploitable.
 - No patch, Android build, unit test, emulator test, malicious ContentProvider test, storage exhaustion reproduction, or runtime permission test was performed in this pass.
 - Remaining next work: inspect complete native `media.import` request dispatch and parser/decode call chain; determine whether any downstream byte/time/resource bounds exist; inspect export output cleanup and cache lifecycle; inspect Android backup/data-extraction policy and release build manifest merging; then compare the relevant source at exact upstream tag and fork.
+
+
+### Import engine boundary follow-up — no byte cap found in reviewed call chain
+- Traced Kotlin `ConcatApi.import(path, file)` to UniFFI `EditorApi.call()` → `concat_api::Api::dispatch()` → `Request::MediaImport` → `Api::import()` in `src/crates/concat-api/src/lib.rs` → `concat_host::media::probe(file)`.
+- Fork source blobs: `concat-mobile/src/api.rs` `07a1df86832ade4171b9a48901f7412b29f9e865`; `concat-api/src/lib.rs` `07a1df86832ade4171b9a48901f7412b29f9e865` (file wrapper blob); `concat-media/src/probe.rs` `07725809d8f56e044b1bbb9c452d1111393d8d43`.
+- `Api::import()` probes the path and adds its summary to the project; no byte-count check is applied there. `concat_media::probe()` initializes FFmpeg and opens the media input; the inspected probe implementation contains no file-size, duration, stream-count, or wall-clock timeout ceiling. This does not establish that FFmpeg itself has no internal safety limits; no such limit was identified in the inspected wrapper.
+- The 64 MiB `MEDIA_READ_CAP` in `concat-host/src/media.rs` is not used by this import call chain. It limits a separate whole-file helper.
+- This strengthens the source evidence for the import storage-exhaustion candidate: bytes are copied without a cap, then the engine opens/probes the full selected file without an application-level byte ceiling in the inspected boundary. A specially crafted media file may also exercise FFmpeg parsing/metadata resource costs, but no parser crash, hang, or exploit was reproduced; keep that as a separate unverified parser-hardening question.
+- Exact upstream tag comparison: the older v0.2.14 Kotlin `copyIn()` also had no size cap, and its import path called the same API-level probe pattern. The fork's unique-temp/cancellation/cleanup changes improve filesystem safety but do not add a byte quota.
+- No source patch or test was added. Runtime impact remains unverified.

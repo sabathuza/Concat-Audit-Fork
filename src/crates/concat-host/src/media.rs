@@ -1271,6 +1271,7 @@ mod tests {
         let root = project.to_string_lossy().into_owned();
         assert!(artwork_file(&root, "poster.jpg").is_err());
         assert!(write_artwork(&root, "poster.jpg", b"overwrite").is_err());
+        assert!(poster_frame(&root).is_err(), "poster generation refuses the cache symlink");
         assert_eq!(std::fs::read(&victim).expect("victim remains"), b"keep");
         assert!(project.join("cache").symlink_metadata().expect("link").file_type().is_symlink());
     }

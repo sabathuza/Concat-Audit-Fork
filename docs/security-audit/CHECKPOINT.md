@@ -219,3 +219,48 @@ This correction supersedes any implication that current-main `account.rs`/`packs
 4. Verify GitHub Actions workflow permissions (top-level and job-level), release trigger/tag protections, and secret exposure boundaries.
 5. Determine whether release v0.2.14 CI run and ARM64 signing correspond to the APK fingerprint supplied by the user.
 6. Validate and test HTTPS-only Hub patch; do not apply until exact source/test context is checked.
+
+
+## Additional review — network, credentials, shader loading, release workflow
+
+### Network client and redirects
+- File reviewed: src/crates/concat-host/src/net.rs (blob 6fbbfe4ae6e8cc65167fedc60e60ef20617e959d).
+- Confirmed: TLS 1.2/1.3; Trust::System combines shipped Mozilla roots and system roots; Trust::Shipped uses shipped roots only. Update/sound manifests use the stricter shipped-root mode according to the module contract.
+- Requests can use an environment/system proxy. If a proxy connection fails for a non-HTTP-status reason, the client retries directly. This is documented behavior; it can bypass an organization's intended proxy-only egress/privacy policy. Treat as a deployment/privacy consideration, not an exploit.
+- The wrapper does not set an explicit redirect policy in the reviewed AgentBuilder. Redirect and HTTPS-downgrade behavior therefore remains an open verification item against the exact ureq versions in Cargo.lock. No redirect vulnerability is asserted.
+- TLS trust mode does not replace payload hash/signature validation.
+
+### Account credential storage
+- File reviewed: src/crates/concat-host/src/account.rs (blob f474b3a1b4fb2260bf72fdabfc55aa6423c621de).
+- macOS uses Keychain generic password storage; Windows uses Windows Credential Manager generic credentials.
+- Linux and Android use a config-file token store; Unix permissions are set to 0600 on write. Android's app-private directory limits other apps, but this is not Android Keystore-backed encryption.
+- A local file token store is a residual risk if the device is rooted/compromised, app-private data is extracted, or the user profile is exposed. No evidence of token transmission to any host other than the configured Hub was established in this code review.
+
+### Shader/effect execution
+- File reviewed: src/crates/concat-effects/src/shader.rs and src/crates/concat-effects/src/catalogue.rs.
+- Effects use WGSL compiled/validated through Naga and a host-defined binding contract. The host supplies fixed texture/uniform bindings; package code cannot declare arbitrary host bindings through the package interface described in the shader source.
+- Package shader code is still executed by the GPU driver. The reviewed source describes compile/validation and a shader trial, but a full audit of GPU execution limits, loop/resource constraints, device-loss handling, and shader compiler configuration is not complete.
+- Treat third-party effects as executable shader input; only install packs from a trusted publisher. No confirmed arbitrary native-code execution in the reviewed effect format.
+
+### Release workflow and permissions
+- Files reviewed: .github/workflows/release.yml, .github/workflows/build-app.yml, .github/workflows/mobile.yml, .github/workflows/ci.yml.
+- Release workflow validates tag syntax and matches the tag's version to src/Cargo.toml before building. It runs CI against the tag and waits for desktop and phone build jobs before publishing a draft release.
+- Android signing secrets are passed only to the reusable phone workflow from release.yml with sign=true; mobile.yml places signing in a separate step after the build. The workflow comments say PR builds do not receive the release key.
+- Release publishing job explicitly requests contents: write. CI/mobile/build jobs do not show explicit least-privilege permissions at workflow/job top level in the reviewed files. Effective GITHUB_TOKEN permissions may therefore depend on repository/organization defaults. Recommend explicitly setting minimal permissions (typically contents: read, plus only the artifact permissions needed) on build/test jobs and keeping contents: write isolated to publish.
+- All reviewed third-party Actions use full commit SHA pins. This reduces tag-retargeting risk but does not eliminate risk in the pinned action code itself.
+- The Android shipping artifact is ARM64; the workflow's Android emulator smoke test uses the x86_64 build. The workflow comments explicitly explain that the shipping ARM64 APK is not directly run in that emulator test. This is a coverage limitation, not a failed test.
+
+## Current assessment after this session
+- No confirmed critical/high-severity vulnerability was established in the newly reviewed pack validation, local API authentication, network TLS, credential storage, shader-loading, or workflow code.
+- Confirmed conditional configuration risk remains: plaintext TCP if the local API server is deliberately bound off-loopback without a TLS tunnel/proxy.
+- Confirmed defense-in-depth candidate remains: reject HTTP in CONCAT_HUB and HTTPS pack fetches.
+- Security posture is not certified: runtime testing, complete dataflow tracing, full GPU/shader sandbox review, and exact release provenance/CI-run correlation remain outstanding.
+
+## Next queue (reordered)
+1. Trace all actual launch/configuration call sites to establish the default MCP/server bind address and whether remote exposure can occur through normal settings.
+2. Verify ureq redirect policy for HTTPS-to-HTTP downgrade and Authorization handling using the exact locked version(s).
+3. Inspect shader compiler validation/resource limits and the complete GPU execution path.
+4. Trace every network call site and map VirusTotal HTTP conversations/SNI to code.
+5. Inspect Android import URI persistence, FileProvider and exported component behavior end to end.
+6. Check repository branch/tag protection and Actions settings; confirm effective default GITHUB_TOKEN permissions.
+7. Validate and test the HTTPS-only Hub patch before opening a PR.

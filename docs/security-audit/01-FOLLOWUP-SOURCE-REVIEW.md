@@ -324,3 +324,15 @@ Added workflow-level `permissions: contents: read` defaults to `.github/workflow
 ## 20. MCP regression-test strengthening
 
 The in-root MCP write-root test now closes and reopens a project before editing/saving, rather than only saving the session created by ProjectCreate. The outside-root open test also asserts that a refused open leaves no project lock file. Commit: 2904236880fb273e14a5d3d9171cca537bd5eb87. Tests remain unexecuted.
+
+## 21. Full Actions workflow inventory and least-privilege permissions
+
+The complete `.github/workflows/` directory was enumerated through the GitHub API: build-app.yml, ci.yml, mobile.yml, models.yml, nix.yml, release.yml, and terms.yml.
+
+Current fork/main changes:
+- Workflow-level `permissions: contents: read` defaults are present in build-app, ci, mobile, models, nix, and release.
+- models.yml's mirror job explicitly requests `contents: write` for release asset publication.
+- release.yml's publish job explicitly requests `contents: write`.
+- terms.yml already uses top-level `permissions: {}` and separate job-level scopes (actions/contents/pull-requests/statuses for confirmation; pull-requests read for signoff).
+
+The GitHub API reports all seven workflows as active, but `/actions/runs?per_page=10` returned `total_count: 0` at inspection time. There are no workflow logs or test results to inspect. CI-PERMISSIONS-001 is therefore a hardening change committed but not runtime-verified.

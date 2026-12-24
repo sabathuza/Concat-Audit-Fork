@@ -2609,6 +2609,43 @@ mod tests {
         assert_eq!(wav_data_range(&[0u8; 64]), None);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn audio_cache_refuses_a_symlinked_project_cache_directory() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("concat-audio-linked-root-{}", std::process::id()));
+        let outside = std::env::temp_dir().join(format!("concat-audio-linked-outside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&outside);
+        std::fs::create_dir_all(&root).expect("root");
+        std::fs::create_dir_all(&outside).expect("outside");
+        let sentinel = outside.join("sentinel");
+        std::fs::write(&sentinel, b"keep").expect("sentinel");
+        symlink(&outside, root.join("cache")).expect("cache symlink");
+        let dir = root.join("cache/audio");
+        assert!(ensure_audio_directory(&dir).is_err());
+        assert!(sweep_plan(&dir, &HashSet::new(), 1024).is_none());
+        assert_eq!(std::fs::read(&sentinel).expect("sentinel remains"), b"keep");
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pcm_temporary_creation_refuses_a_symlink() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("concat-audio-linked-temp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("root");
+        let victim = root.join("victim");
+        let temporary = root.join("decode.wav.decoding");
+        std::fs::write(&victim, b"keep").expect("victim");
+        symlink(&victim, &temporary).expect("temporary symlink");
+        assert!(reserve_pcm_temporary(&temporary).is_err());
+        assert_eq!(std::fs::read(&victim).expect("victim remains"), b"keep");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn the_sweep_removes_the_oldest_dead_files_first_and_never_live_ones() {
         use std::collections::HashSet;

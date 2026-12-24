@@ -1298,3 +1298,10 @@ After documentation updates, `updates.rs` received formatting-only commit `39610
 - Re-fetched findings register and review; confirmed all three new IDs (`TEMPLATE-SAVE-SYMLINK-001`, `PACKS-METADATA-SYMLINK-001`, `PACKS-DIR-SYMLINK-001`) are recorded. Review headings now carry the same IDs (documentation commit `c4a8053bc78289370a775b9db0676234e6353878`).
 - GitHub Actions query for push runs on source commit `f89f7abff8241cbf7f47ba92c58248f0c4e40902` returned zero runs. This is not a test pass. No Rust toolchain/runtime validation has occurred.
 - Audit continues; status `K:M-N-O-Q-Z`.
+### Clear Cache symlink finding and patch (2026-12-24 16:12 WIB)
+
+- **New confirmed finding:** `PROJECT-CACHE-SYMLINK-001`, present in upstream v0.2.14 and fork before patch. Upstream `projects.rs` blob `5c8776fee33893a9206959943b00dc7eca7fd343` checked `cache_dir.exists()` and then swept it. A symlinked `cache` root is followed by `read_dir`; `sweep_dir` recursively deletes unreferenced files and empty directories in the target, potentially outside the project. Requires local project-directory write access and a user/app-triggered Clear Cache operation; not remote unauthenticated.
+- **Fork patch:** `7a2cd7a878bfa8e377f69ce3dff897bb54e09f91`. `clear_cache()` now checks `symlink_metadata`, refuses symlink/non-directory roots and Windows reparse points, and adds Unix regression test `clear_cache_refuses_a_cache_directory_symlink`. Verified fork blob `projects.rs`: `8c1a0d90a7dcbfee1b5658cde276211dc0dba30c`.
+- **Validation:** exact upstream v0.2.14 file fetched and confirmed; fork source re-fetched after patch. Test/build/runtime reproduction not run. Guard is final-component only; concurrent replacement and parent-directory symlinks remain open.
+- **Earlier findings in this session:** template save symlink, pack metadata symlink, pack effects-directory symlink; patches committed and tests source-added but unexecuted.
+- **Status:** audit in progress `K:M-N-O-Q-Z`.

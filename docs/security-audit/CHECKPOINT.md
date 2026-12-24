@@ -745,3 +745,29 @@ This correction supersedes any implication that current-main `account.rs`/`packs
 3. Add the five regression classes above, then run focused `concat-effects` tests and full relevant workspace checks on a real checkout.
 4. Continue Android import size/cancellation and media retention lifecycle review; do not add automatic deletion without reference-aware design.
 5. Continue Windows discovery-file ACL and multi-instance race review; no Windows runtime test has been run.
+
+
+## Android import follow-up — 2026-12-24 (WIB), stream bounds and failure cleanup
+
+### Exact source review
+- `android-native/app/src/main/java/app/concat/editor/ui/editor/EditorViewModel.kt`, blob `99bb9ac27a58081e935d4da09f2f7b9948f4a6f2`.
+- `copyIn(uri)` queries the display name, creates a timestamp-prefixed file under `app.mediaDir` (`filesDir/media`), opens a provider stream, then calls `stream.copyTo(output, 1 shl 20)`.
+- The 1 MiB argument is only the copy buffer size, **not** a maximum file size. The loop copies until EOF and this method has no explicit byte ceiling, progress/cancellation check, or free-space preflight.
+- If stream reading or writing throws after the target has been created, this method has no catch/finally cleanup for the partially written target. The SubRip caller deletes its file in a `finally`, but normal media import, overlay, replace, and cover-picture callers do not wrap `copyIn()` in equivalent cleanup. Thus a failed/cancelled copy can leave an orphaned partial file in app-private media storage.
+- The multi-select import and overlay methods process URIs sequentially. No aggregate import-size budget is applied in the inspected methods.
+- `ConcatApplication.mediaDir` explicitly resolves to `File(filesDir, "media")`; this is app-private persistent storage, distinct from project folders under external app files.
+- The API import path probes the copied file and stores its path as project media. Project deletion in `ProjectsViewModel.delete()` removes only the project directory. No cleanup/reference scan for `filesDir/media` was located in the inspected paths.
+
+### Classification and limits
+- `ANDROID-IMPORT-SIZE-001` remains an **open resource-boundary concern**, not a confirmed exploitable vulnerability. Very large imports may exhaust private storage; exploitability depends on picker/provider access, device free space, and intended large-video support.
+- New observation `ANDROID-IMPORT-PARTIAL-001`: **confirmed cleanup gap by source inspection** — failed/interrupted stream copies can leave partial app-private files. Impact is storage waste/retention, not cross-app disclosure. Runtime failure injection was not performed.
+- Do not impose an arbitrary small size limit: Concat intentionally supports large video files. A safe fix should use configurable/format-aware limits if justified, enforce aggregate budgets where appropriate, and always delete a partially written target on copy failure/cancellation.
+- For normal imports, register the copied file only after a successful close and successful engine probe/import; if the subsequent import fails, remove the new copy only after confirming it is not already referenced by another project or operation.
+- No source patch, build, Android device test, storage-exhaustion test, or provider-failure injection was performed.
+
+### Next queue
+1. Add a `copyIn` failure-cleanup test using a provider stream that throws mid-read; assert the partial target is removed.
+2. Add cancellation handling and cleanup around the copy, while preserving coroutine cancellation semantics.
+3. Decide whether size limits should be user-configurable or based on available storage and media support; buffer size must not be mistaken for a size cap.
+4. Design a reference-aware media library/storage manager before garbage collection or project-delete cleanup.
+5. Continue Naga loop-break target analysis and bundled shader compatibility inventory.

@@ -303,3 +303,24 @@ The exact upstream v0.2.14 tag also confirms the Android positive controls:
 - android-native/app/build.gradle.kts — blob 6dc9611d245d31789929496888195d25f12d286d. Target SDK is 35. The base manifest has no explicit usesCleartextTraffic or networkSecurityConfig; Android's platform default is expected to disallow cleartext for this target, but merged manifest/runtime policy was not tested.
 
 These are source-level positive controls, not a binary APK inspection or runtime URI-grant test.
+## 18. Shader loop false-exit hardening (current fork/main)
+
+A partial production correction is committed in `src/crates/concat-effects/src/shader.rs`:
+
+- Loop analysis now receives the owning Naga expression arena and recognizes literal booleans and simple named boolean constants.
+- A `break if false` no longer counts as a loop exit.
+- A `break` inside a switch is no longer treated as a break from the enclosing loop.
+- A `break` inside an `if false` arm no longer counts as an exit.
+- Nested loops continue to own their own break statements.
+
+Commits: e55cecd30eb4a522d853ebccab3593c291cdd624, eb77def4f3627ed6bbd5e082db1afd1f7b38eaad, 227e4f2cc139dc7cc103a789c0680d2dfcbdd723, 586fed8aff03cbb88dbbdf1a2b47e2310ee1cf18.
+
+**Residual limitation:** this is not a termination proof. A break under a dynamic condition may still never execute, and a dynamic `break if` may remain false forever. The validator's acceptance of those cases remains an open security concern; do not close SHADER-LOOP-001 until a sound policy and runtime/resource tests are implemented. No Cargo tests or GPU tests were run.
+
+## 19. CI token least-privilege defaults (current fork/main)
+
+Added workflow-level `permissions: contents: read` defaults to `.github/workflows/ci.yml`, `mobile.yml`, `release.yml`, and `build-app.yml`. The release publish job retains its explicit `contents: write` override. Commits: ee3e1f5a42a1caa57a76d20fed084aada1a2c767, b615d794f6749904f96f9debee62590d3d70f89b, 186298c02ac3863270f7082ef28f1e071b5f3d14, c22ece43f880cc80ab105be0345e1130c7c44604.
+
+## 20. MCP regression-test strengthening
+
+The in-root MCP write-root test now closes and reopens a project before editing/saving, rather than only saving the session created by ProjectCreate. The outside-root open test also asserts that a refused open leaves no project lock file. Commit: 2904236880fb273e14a5d3d9171cca537bd5eb87. Tests remain unexecuted.

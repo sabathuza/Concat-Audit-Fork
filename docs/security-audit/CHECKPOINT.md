@@ -888,3 +888,21 @@ Commits:
 - Test path correction: e916227c84b451d0c7a7f33f3451445efae21774
 
 **Verification:** source diff inspected; Rust tests were not run. The patch is committed but not verified by build/runtime. Run cargo test -p concat-api --lib. The symlink test is cfg(unix). Keep MCP-WRITE-ROOTS-001 open until tests pass and a transport-level check confirms the configured roots are actually applied to the MCP/API instance. Review symlink/race behavior and all alternate save paths before closure.
+
+### MCP empty-home-root fail-open edge and remediation (2026-12-24)
+
+A second root-enforcement edge was found while tracing the server wiring:
+
+- Api::writable() treats an empty roots vector as unrestricted.
+- concat_server::home_root() previously returned an empty vector when HOME and USERPROFILE were both absent/empty.
+- Server::start() and concat_mcp::Headless::with_api() used that empty result as the effective roots and called restrict_writes_to(empty), which is a no-op. In that environment, a network/API server could therefore run without a write-root boundary despite the documented home-root default.
+
+Committed remediation:
+- home_root() now falls back to the process current directory when no home is configured.
+- Server::start() refuses to start if no effective root can be named.
+- Headless::with_api() falls back to "." if the home/current-directory resolution still yields no root, which fails closed when canonicalization is unavailable.
+- A unit test covers home-preferred and current-directory fallback selection.
+
+Commits: 9867a60986134c6c841be953ff8c96845a0f6e03, e0afb397b37b77ad2a0179eec75d1e0ad4bc9652, c0dddfdd5f92ecf4b9cc2dcfc21174280e119903.
+
+Tests were not run. Track as MCP-EMPTY-ROOTS-001 — confirmed configuration-dependent fail-open in source; source remediation committed, pending tests. Note the default fallback is now current directory, not a global or filesystem root.

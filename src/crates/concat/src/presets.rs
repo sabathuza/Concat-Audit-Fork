@@ -507,6 +507,43 @@ mod decoration_tests;
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn font_install_refuses_a_symlinked_fonts_directory() {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir().expect("root");
+        let outside = tempfile::tempdir().expect("outside");
+        let config = root.path().join("config");
+        std::fs::create_dir_all(&config).expect("config");
+        let fonts = config.join("fonts");
+        symlink(outside.path(), &fonts).expect("fonts symlink");
+        let victim = outside.path().join("sentinel");
+        std::fs::write(&victim, b"keep").expect("victim");
+        let source = root.path().join("font.ttf");
+        std::fs::write(&source, b"font bytes").expect("source");
+        let dirs = AppDirs { config, data: root.path().join("data") };
+        assert!(install_font_file(&dirs, &source).is_none());
+        assert_eq!(std::fs::read(&victim).expect("victim remains"), b"keep");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn font_install_refuses_a_dangling_destination_symlink() {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir().expect("root");
+        let outside = tempfile::tempdir().expect("outside");
+        let config = root.path().join("config");
+        let fonts = config.join("fonts");
+        std::fs::create_dir_all(&fonts).expect("fonts");
+        let source = root.path().join("font.ttf");
+        std::fs::write(&source, b"font bytes").expect("source");
+        let victim = outside.path().join("not-created.ttf");
+        symlink(&victim, fonts.join("font.ttf")).expect("dangling font symlink");
+        let dirs = AppDirs { config, data: root.path().join("data") };
+        assert!(install_font_file(&dirs, &source).is_none());
+        assert!(!victim.exists(), "the dangling link target is not created");
+    }
+
     #[test]
     fn built_in_ids_are_unique_and_the_plain_title_is_first() {
         let presets = builtin();

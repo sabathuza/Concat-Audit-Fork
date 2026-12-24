@@ -135,7 +135,7 @@ impl Card {
 
     /// Whether the card is drawn and kept.
     pub fn is_drawn(&self) -> bool {
-        self.path.is_file()
+        is_regular_card_file(&self.path)
     }
 }
 
@@ -147,10 +147,49 @@ pub fn cards(catalogue: &Catalogue, dir: &Path) -> Vec<Card> {
         .collect()
 }
 
+/// Whether a cache directory's final component is a real directory, not a link.
+fn is_real_card_directory(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes() & 0x400 != 0 {
+            return false;
+        }
+    }
+    true
+}
+
+/// Creates the card cache directory and refuses a linked final component.
+fn ensure_card_directory(path: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    if is_real_card_directory(path) {
+        Ok(())
+    } else {
+        Err(format!("refusing linked or non-directory card path {}", path.display()))
+    }
+}
+
+/// A regular cache file, not a symlink or other special entry.
+fn is_regular_card_file(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    metadata.is_file() && !metadata.file_type().is_symlink()
+}
+
 /// Removes every kept card under `dir` that is not one of `cards`: an
 /// older drawing of a package that has changed, or the card of one that
 /// is gone. Anything in the folder that is not named like a card is left.
 pub fn prune(dir: &Path, cards: &[Card]) {
+    if !is_real_card_directory(dir) {
+        return;
+    }
     let keep: HashSet<&Path> = cards.iter().map(|card| card.path.as_path()).collect();
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -503,21 +542,21 @@ fn screened(still: &Frame, [r, g, b]: [u8; 3]) -> Frame {
 /// renamed into place, so a reader never meets half a card.
 fn write_card(frame: &Frame, path: &Path) -> Result<(), String> {
     let bytes = concat_media::jpeg(frame, QUALITY).map_err(|error| error.to_string())?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    }
-    let part = path.with_extension("jpg.part");
-    std::fs::write(&part, bytes).map_err(|error| error.to_string())?;
-    std::fs::rename(&part, path).map_err(|error| error.to_string())
+    let parent = path.parent().ok_or_else(|| format!("{} has no parent", path.display()))?;
+    ensure_card_directory(parent)?;
+    crate::projects::write_bytes_whole(path, &bytes)
 }
 
 /// The still, written into `dir` for a decoder to read, and its path. It is
 /// rewritten when it differs, so a build with a new still draws from it.
 pub fn still_in(dir: &Path) -> Result<PathBuf, String> {
+    ensure_card_directory(dir)?;
     let path = dir.join("still.jpg");
-    if std::fs::read(&path).ok().as_deref() != Some(STILL) {
-        std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
-        std::fs::write(&path, STILL).map_err(|error| error.to_string())?;
+    let current = is_regular_card_file(&path)
+        .then(|| std::fs::read(&path).ok())
+        .flatten();
+    if current.as_deref() != Some(STILL) {
+        crate::projects::write_bytes_whole(&path, STILL)?;
     }
     Ok(path)
 }

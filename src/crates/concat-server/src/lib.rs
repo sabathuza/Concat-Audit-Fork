@@ -121,13 +121,25 @@ pub struct Config {
 }
 
 /// Where the API writes when told nothing else: the user's home folder,
-/// or nowhere when the platform has none to name.
+/// falling back to the current directory if the platform has no home to name.
 pub fn home_root() -> Vec<PathBuf> {
-    std::env::var_os("HOME")
+    let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .filter(|home| !home.is_empty())
-        .map(|home| vec![PathBuf::from(home)])
-        .unwrap_or_default()
+        .map(PathBuf::from)
+        .into_iter()
+        .collect();
+    default_roots(home, std::env::current_dir().ok())
+}
+
+/// Chooses a safe default when no home directory is available. An empty
+/// result is retained only when the process cannot name its current folder.
+fn default_roots(home: Vec<PathBuf>, current: Option<PathBuf>) -> Vec<PathBuf> {
+    if home.is_empty() {
+        current.into_iter().collect()
+    } else {
+        home
+    }
 }
 
 impl Config {
@@ -622,6 +634,22 @@ pub(crate) mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         condition()
+    }
+
+    #[test]
+    fn missing_home_falls_back_to_the_current_directory_not_unrestricted_writes() {
+        let current = PathBuf::from("/audit-test/current");
+        assert_eq!(
+            default_roots(Vec::new(), Some(current.clone())),
+            vec![current.clone()]
+        );
+        let home = PathBuf::from("/audit-test/home");
+        assert_eq!(
+            default_roots(vec![home.clone()], Some(current)),
+            vec![home],
+            "a named home remains the preferred root"
+        );
+        assert!(default_roots(Vec::new(), None).is_empty());
     }
 
     #[test]

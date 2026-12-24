@@ -707,3 +707,41 @@ This correction supersedes any implication that current-main `account.rs`/`packs
 5. Consider explicit acknowledgement before applying non-loopback Automation Server binds, or retain the current warning but document the plaintext exposure clearly.
 6. Continue Windows discovery-file ACL and multi-instance race review; no Windows runtime test was run.
 7. No application source, workflow, or test files were changed in this review. No build, unit test, Android device test, or GPU runtime test was run.
+
+
+## Focused follow-up — 2026-12-24 (WIB), shader loop-guard verification
+
+### Exact current-fork source and test review
+- Repository/ref: `sabathuza/Concat-Audit-Fork`, branch `main`.
+- Source: `src/crates/concat-effects/src/shader.rs`, blob SHA `5fd17f045277b8ce303a4a09ac9f7c9cbe782b33`.
+- The `budget()` function invokes `bounded()` for every module function and every entry point after WGSL parse/validation. This confirms the loop guard is on the shader compilation/load path.
+- `bounded()` accepts a `Loop` whenever either `break_if.is_some()` or `breaks(body)` is true. It then recursively checks nested blocks, if branches, switch cases, and loop bodies/continuing blocks.
+- `breaks()` returns true on the first syntactic `Break`, and recursively searches blocks, either side of an if, and every switch case. It does not prove that the condition is reachable, that all branches terminate, or that a switch break exits the enclosing loop.
+- Existing test `a_hostile_shader_is_refused_at_load` verifies an obvious endless loop and a nested endless loop are rejected, and verifies a loop with a counter/conditional break plus a bounded `for` loop is accepted. It does not exercise conditional-only exits, `break if false`, or switch-local break confusion.
+- This confirms the previously recorded `SHADER-LOOP-001` weakness is not merely a comment/documentation mismatch: the permissive checker is actively called before shader compilation completes.
+
+### Regression cases required before remediation
+1. `loop { if (false) { break; } }` must be rejected (a syntactic break exists but is unreachable).
+2. `loop { break if false; }` must be rejected (a syntactic `break_if` exists but is never true).
+3. `loop { switch i { case 0: { break; } default: {} } }` must be rejected where the switch's break exits only the switch and no loop exit exists.
+4. `loop { if (condition) { break; } }` must not be accepted as guaranteed terminating merely because one branch breaks.
+5. Retain positive tests for finite induction loops and loops whose every reachable path exits under a deliberately documented conservative policy.
+
+### Remediation constraints
+- Do not make a superficial `||` to `&&` change: it would not solve reachability, branch completeness, or switch-break target semantics.
+- Do not claim a generic GPU instruction-fuel/timeout exists; none was established in this review.
+- A conservative reject-general-loops policy is safer but may reject legitimate effects (including bounded blur/tap loops); compatibility impact must be measured against bundled/community shaders before adoption.
+- Prefer a structural termination proof with correct Naga control-flow semantics and explicit iteration bounds, or reject unsupported loop forms. Treat the runtime GPU execution boundary as a separate defense-in-depth area.
+- No patch was prepared/applied in this focused pass. No build, shader unit test, or GPU runtime test was run.
+
+### Updated status
+- `SHADER-LOOP-001`: **confirmed static validation weakness**, source and test gap reverified on current fork/main; GPU denial-of-service impact remains plausible but not runtime-reproduced.
+- `SHADER-BOUNDS-001`: retain as related historical label only if the master register already uses it; avoid counting the same loop-termination defect twice.
+- Reviewed source file unchanged; no code/test/workflow changes made.
+
+### Next work queue
+1. Inspect Naga 30.0.1 IR break/continue semantics and design a correct loop-exit analysis that distinguishes loop breaks from switch breaks.
+2. Enumerate bundled WGSL effects using loops to estimate compatibility impact before choosing reject-all versus bounded-loop policy.
+3. Add the five regression classes above, then run focused `concat-effects` tests and full relevant workspace checks on a real checkout.
+4. Continue Android import size/cancellation and media retention lifecycle review; do not add automatic deletion without reference-aware design.
+5. Continue Windows discovery-file ACL and multi-instance race review; no Windows runtime test has been run.

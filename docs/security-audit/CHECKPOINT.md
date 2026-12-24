@@ -2009,3 +2009,37 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 4. Windows: add focused regression coverage for junction/reparse behavior only if a Windows runtime/test environment is available.
 - No new vulnerability was reproduced; no code patch, build, or runtime test was performed in this scope pass.
 
+
+
+### Android/Windows follow-up: import boundaries and Windows updater integrity — 2026-12-24
+
+#### Android selected-file copy
+- Current source `android-native/app/src/main/java/app/concat/editor/ui/editor/MediaImport.kt`, blob `a6b0320ab1dee908befc832c1743cdf4a21d49e4`.
+- `copyToMediaDirectory()` sanitizes display names, creates a unique temp file in app-private media storage, streams input in 1 MiB chunks, checks coroutine activity between reads, and deletes its own partial file on failure/cancellation.
+- The copy loop has no maximum bytes per file, aggregate import quota, free-space preflight, or read-time deadline. A provider stream that keeps returning data can continue filling private storage while the operation remains active.
+- Existing UI limits picker selection count (Photo Picker multi-select count differs by action; audio OpenMultipleDocuments path is separate). A count limit does not bound each file's byte size.
+- Classification: **ANDROID USER-MEDIATED STORAGE-EXHAUSTION / HARDENING CANDIDATE**. The user must select a content URI; no remote attacker path is established. No oversized or slow ContentProvider fixture, storage exhaustion, crash, or runtime test was performed.
+- Recommendation: enforce per-file and aggregate byte ceilings while copying; check available space where practical; expose cancellation; clean up partial files on all failure paths (already implemented); separately bound FFmpeg probe time and parsed media complexity.
+
+#### Windows drag/drop confirmation
+- Current source `src/crates/concat/src/platform.rs`, blob `ee7a893eb0b6e446416e0c201a98b7ada4b447cf`.
+- Windows `WindowEvent::DroppedFile(path)` appends every path to `DropHandler.pending`; `about_to_wait()` drains the entire vector to the callback. This is not Wayland-only: the batch-import candidate applies to Windows too.
+- The media-bin handler `src/crates/concat/src/panes/media_bin.rs`, blob `c38e9866cba875ffe33e8fe7ed4a0906565f25d2`, probes every path then collects all results. No cap is visible at either point.
+- Classification remains **LOCAL USER-MEDIATED RESOURCE-EXHAUSTION / HARDENING CANDIDATE**, not a demonstrated denial of service. No test was run.
+
+#### Windows updater: integrity and remaining limits
+- Current updater source `src/crates/concat-host/src/updates.rs`, blob `1146888a91c9a28a5932b8bf998ffb1cf87992c6`; downloader `src/crates/concat-host/src/models.rs`, blob `3e9ab682d5f26757572b8b5516d9684163abf3fe`.
+- Package filenames are validated at manifest parsing and again at download boundary; separators, drive/ADS colon, dot-prefixed and empty names are rejected.
+- Update staging folder rejects a symlink/reparse-point final component. Partial package is opened without following final reparse point, and Windows hard-link count is checked. Downloaded package is SHA-256 verified before launch.
+- The SHA-256 and URL are both obtained from the HTTPS GitHub release manifest (the same trust root). No independent signed manifest/signature verification is visible in the reviewed path. This is a supply-chain trust assumption, not a standalone vulnerability in the normal trusted-release model.
+- Downloader uses 20-second connect and 30-second read timeouts and streams in 64 KiB chunks. However, package `bytes` is used as an estimate/progress value; received bytes are not visibly capped to that expected size. A compromised/misconfigured release asset endpoint could consume excessive disk before digest mismatch is detected.
+- Classification: **LOW-PRIORITY DISK-RESOURCE HARDENING CANDIDATE** for personal-use Windows updater. Add a hard maximum package size and abort if streamed bytes exceed manifest bytes (with explicit tolerance only if protocol semantics require it). Do not treat this as a confirmed remote exploit; successful attack requires trusted update metadata/asset delivery to be compromised or otherwise misdirected.
+- No Windows update was downloaded or installed; no Windows reparse/hard-link fixture was run; no package-size-overrun test, build, or runtime test was performed.
+
+#### Current priority ordering (Android + Windows only)
+1. Windows controlled HTTP playlist import test to establish or reject FFmpeg network requests.
+2. Windows SVG fixture test to establish actual local-image rendering/disclosure.
+3. Android per-file/aggregate import byte limits and FFmpeg probe resource limits.
+4. Windows batch import count/size/deadline limits.
+5. Windows updater package-size ceiling (lower priority for a personal install).
+- macOS/Linux-specific build and runtime work remains out of scope unless a shared-code issue directly affects Android or Windows.

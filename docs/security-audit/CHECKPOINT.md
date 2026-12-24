@@ -1071,3 +1071,8 @@ The media-import helper now checks the calling coroutine's cancellation state be
 ### Android manifest component exposure recheck
 
 The full upstream v0.2.14 manifest was re-reviewed. MainActivity is the only exported component and has only MAIN/LAUNCHER; ExportService and FileProvider are non-exported. The manifest has no custom deep-link filter and no SMS, contacts, location, camera, or broad media-read permission. This remains a source-only positive control; merged manifest/runtime grants/APK binary were not inspected. Detailed note is in 01-FOLLOWUP-SOURCE-REVIEW.md.
+### Shader constant-exit evaluation hardening (current fork/main)
+
+The shader validator's boolean constant check was expanded beyond literal-only values. It now recursively follows named constants and evaluates logical negation, scalar equality/inequality, ordered scalar comparisons, and logical AND/OR when both operands are compile-time literals. New regression cases cover a `break` guarded by `1 == 2` and a named constant initialized by `1 == 2`. Commits: 34323892edfae790feca0589c1ce1be45a5abc65 (evaluator), c0d0c1f57d938656df08b0e179d6c9a8b0b1c374 (tests).
+
+This narrows one static-constant bypass but does not resolve SHADER-LOOP-001. Runtime-dependent break conditions and dynamic break_if remain accepted without proof that they eventually become true. No shader tests/build/GPU execution was run; verify Naga 30 API compatibility and the shipped shader corpus in CI before relying on this change.

@@ -593,6 +593,24 @@ pub(crate) fn write_bytes_whole(target: &Path, bytes: &[u8]) -> Result<(), Strin
     replace_whole(target, bytes)
 }
 
+/// Replaces a private file without following a planted destination symlink.
+/// The temporary is given owner-only permissions before any secret bytes
+/// are written, then atomically renamed over the destination entry.
+pub(crate) fn write_private_bytes_whole(target: &Path, bytes: &[u8]) -> Result<(), String> {
+    let mut temporary = Temporary::create(target)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let file = temporary.file.as_ref().ok_or_else(|| {
+            format!("could not write {}: temporary is closed", target.display())
+        })?;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))
+            .map_err(|error| format!("could not protect {}: {error}", target.display()))?;
+    }
+    temporary.fill(bytes)?;
+    temporary.put_in_place(target)
+}
+
 pub(crate) fn copy_whole(source: &Path, target: &Path) -> Result<(), String> {
     let mut input = std::fs::File::open(source)
         .map_err(|error| format!("could not read {}: {error}", source.display()))?;

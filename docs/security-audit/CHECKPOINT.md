@@ -855,3 +855,21 @@ Next:
 1. Run cargo test -p concat-api --lib and cargo test -p concat-effects shader::tests::unreachable_and_switch_local_breaks_do_not_bound_a_loop in a configured Rust build environment; record exact outcomes.
 2. Fix MCP path policy at open and disk-write boundaries, then add in-root, symlink, and lock-file regression coverage.
 3. Replace shader's syntactic break scan with conservative, correct loop-exit validation; account for Naga break scope in switch statements and actual reachability.
+
+### Android media-copy hardening (2026-12-24)
+
+A narrow production fix and JVM regression tests were added to current fork/main:
+
+- EditorViewModel.copyIn() now delegates to MediaImport.kt.
+- copyToMediaDirectory() creates a unique file in the app media directory and removes that newly created target if copying or stream/file closing throws. It does not delete any pre-existing media file.
+- Unique temp-file creation also prevents two picks with the same display name in the same millisecond from truncating each other.
+- MediaImportTest.kt covers partial-stream failure cleanup and duplicate display-name uniqueness. JUnit 4.13.2 was added as a test dependency.
+
+Commits:
+- EditorViewModel integration: 72e0f8fb48f31f6861d405e22baf50379b855770
+- Helper: 5a249d87129e481b0a54d50b8d41c7a662ca6754
+- JVM test dependency: 6691ae353d5802a2289e7345b57d5e0989595d94
+- Tests: 255a55df6cf4eb2e14d841854b883cee3e787573
+
+**Verification:** GitHub file/commit diffs were inspected. No Android Gradle/JVM test execution was available; the commit has no reported workflow runs or status checks. Treat this as a committed source fix with unverified tests, not as a proven runtime fix. The separate lifecycle case where copying succeeds but a later project import/replace fails may still leave an unreferenced complete file; do not add broad media deletion without reference-aware ownership/GC.
+

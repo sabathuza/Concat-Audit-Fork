@@ -704,13 +704,7 @@ pub fn repair(path: &Path) -> Result<bool, String> {
             return Err(format!("{} is a linked or reparse-point file", path.display()));
         }
     }
-    // Keep one read/write handle from validation through repair. Reopening
-    // the pathname after reading would allow a replacement between the two.
-    let mut file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(path)
-        .map_err(io)?;
+    let mut file = File::open(path).map_err(io)?;
     let length = file.metadata().map_err(io)?.len();
     // Cut off before the header reached the disk: there is no sound.
     if length < 44 {
@@ -737,6 +731,25 @@ pub fn repair(path: &Path) -> Result<bool, String> {
     let data = ((length - 44) / align * align).min(u64::from(u32::MAX - 36));
     let data = u32::try_from(data).unwrap_or(u32::MAX - 36);
     if u32_at(40) != data || u32_at(4) != 36 + data {
+        drop(file);
+        // Recheck immediately before opening for mutation. This preserves
+        // read-only inspection when no repair is needed and refuses a
+        // linked path if it changed after the initial read.
+        let metadata = std::fs::symlink_metadata(path).map_err(io)?;
+        if !metadata.is_file() || metadata.file_type().is_symlink() {
+            return Err(format!("{} is not a regular recording file", path.display()));
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            if metadata.file_attributes() & 0x400 != 0 {
+                return Err(format!("{} is a linked or reparse-point file", path.display()));
+            }
+        }
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .map_err(io)?;
         file.seek(SeekFrom::Start(4)).map_err(io)?;
         file.write_all(&(36 + data).to_le_bytes()).map_err(io)?;
         file.seek(SeekFrom::Start(40)).map_err(io)?;

@@ -1238,3 +1238,18 @@ A targeted review of the exact upstream v0.2.14 `updates.rs` found that `replace
 ### AppImage staging follow-up (2026-12-24 15:44 WIB)
 
 Final source adjustment committed as `4457776bbe2b18a6a795412178d532e2ab572a8c`: the exclusive temporary is created with Unix mode `0700` while incomplete, and the test/code formatting was normalized. Final fork `updates.rs` blob: `aff37ea1ecf9cc377b5f6f4e58e78702ad6ff0aa`. GitHub reports zero push workflow runs for source commit `4f465ca5f4ef92a480b94682abd6d45a39949cbb`; the latest source-only permission adjustment is likewise not runtime evidence. All related tests remain unexecuted.
+
+
+### Updater directory symlink cleanup guard (2026-12-24 15:47 WIB)
+
+A new source-level issue was confirmed in upstream v0.2.14 `download_package()`: `create_dir_all(folder)` follows a symlinked `updates` directory, after which the updater enumerates that target and removes stale entries. A planted directory symlink could therefore redirect cleanup to another local directory. Upstream blob: `d1cb69c72df29c32c7d7a68eea3b641880bf1633`.
+
+Fork patch: `ensure_update_folder()` rejects a symlink/non-directory final component and Windows reparse points before cleanup. Unix regression test plants an updates-folder symlink and verifies the outside sentinel is unchanged. Source commits: `033bb7bd3fa0ea2b24e9d5127c91b4215e390262`, `bba844e2499e77b2f7605555777c1eabf4a2b5b9`. Current source blob: `9dd44a3831968f0413fdb881bec88965a08e1d0c`. Tests/build/runtime not run. Remaining limitation: validation and subsequent path-based operations are not atomic against a concurrent local directory swap.
+
+### Work performed in this continuation
+
+- Re-fetched exact upstream v0.2.14 and current fork updater source; confirmed the cleanup pattern in upstream and fork before patch.
+- Added final-component symlink/reparse-point rejection before stale-file enumeration and added a Unix regression test.
+- Updated the findings register and follow-up source review with scope, impact, exact blobs, patch commits, and race limitation.
+- macOS `swap_bundle()` was inspected. The current static review did not establish that its `ditto` destination handling follows a planted destination symlink; do not promote it to a confirmed finding without a platform reproduction or stronger primary evidence.
+- Remaining queue: inspect package download/hash publication TOCTOU, trace updater UI call sites and data-folder lifecycle, review macOS mountpoint handling, and continue the wider v0.2.14 write-sink inventory. Runtime tests remain blocked by the missing Rust/Gradle toolchain and absent Actions runs.

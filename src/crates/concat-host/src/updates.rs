@@ -396,7 +396,7 @@ pub fn package_from_manifest(
     // The name goes into a path under the app's own folder, and comes off
     // the network: separators, drive prefixes (including drive-relative
     // paths such as D:package.exe), ADS syntax, and dot names are refused.
-    if file.is_empty() || file.starts_with('.') || file.contains(['/', '\\', ':']) {
+    if !valid_package_file_name(&file) {
         return Err(format!(
             "the manifest names the package {file:?}, which is not a file name"
         ));
@@ -410,6 +410,13 @@ pub fn package_from_manifest(
             .unwrap_or(0),
         sha256: text("sha256")?,
     })
+}
+
+/// Whether a package name is a single ordinary file name on Windows,
+/// macOS and Linux. Keep this check at every path-construction boundary:
+/// callers can construct the public `Package` type without parsing a manifest.
+fn valid_package_file_name(file: &str) -> bool {
+    !file.is_empty() && !file.starts_with('.') && !file.contains(['/', '\\', ':'])
 }
 
 /// Where a release's manifest is.
@@ -443,6 +450,12 @@ pub fn download_package(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<PathBuf, Halt> {
+    if !valid_package_file_name(&package.file) {
+        return Err(Halt::Failed(format!(
+            "the package name {:?} is not a file name",
+            package.file
+        )));
+    }
     ensure_update_folder(folder)?;
     let partial = folder.join(format!("{}.part", package.file));
     let done = folder.join(&package.file);
@@ -838,6 +851,30 @@ fn get_text(url: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn downloading_a_package_rejects_path_like_names_at_the_api_boundary() {
+        let root = tempfile::tempdir().expect("root");
+        for name in ["../escape", "..\\\\escape", "C:escape.exe", ".hidden"] {
+            let package = Package {
+                file: name.to_owned(),
+                url: "https://example.test/package".to_owned(),
+                bytes: 1,
+                sha256: "00".repeat(32),
+            };
+            let result = download_package(
+                &package,
+                root.path(),
+                &AtomicBool::new(false),
+                &mut |_, _| {},
+            );
+            assert!(
+                matches!(result, Err(Halt::Failed(message)) if message.contains("not a file name")),
+                "accepted unsafe package name: {name:?}"
+            );
+        }
+        assert!(std::fs::read_dir(root.path()).expect("root remains").next().is_none());
+    }
 
     #[cfg(unix)]
     #[test]

@@ -235,6 +235,93 @@ mod tests {
     }
 
     #[test]
+    fn parent_and_absolute_image_paths_are_not_loaded() {
+        let base = std::env::temp_dir().join(format!("concat-svg-confine-{}", std::process::id()));
+        let inner = base.join("svg");
+        std::fs::create_dir_all(&inner).unwrap();
+
+        let mut dot = resvg::tiny_skia::Pixmap::new(4, 4).unwrap();
+        dot.fill(resvg::tiny_skia::Color::from_rgba8(255, 0, 0, 255));
+        let outside = base.join("outside.png");
+        std::fs::write(&outside, dot.encode_png().unwrap()).unwrap();
+
+        let parent_svg = inner.join("parent.svg");
+        std::fs::write(
+            &parent_svg,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><image width="100" height="100" href="../outside.png"/></svg>"#,
+        )
+        .unwrap();
+        let parent_drawing = readable(&parent_svg).unwrap();
+        let parent_pixels = resvg::tiny_skia::Pixmap::decode_png(
+            &std::fs::read(&parent_drawing).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            parent_pixels.pixel(1920, 1920).unwrap().alpha(),
+            0,
+            "a ../ reference must not load a file outside the SVG directory"
+        );
+
+        let absolute_svg = inner.join("absolute.svg");
+        let absolute_href = outside.to_string_lossy();
+        std::fs::write(
+            &absolute_svg,
+            format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><image width="100" height="100" href="{}"/></svg>"#,
+                absolute_href
+            ),
+        )
+        .unwrap();
+        let absolute_drawing = readable(&absolute_svg).unwrap();
+        let absolute_pixels = resvg::tiny_skia::Pixmap::decode_png(
+            &std::fs::read(&absolute_drawing).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            absolute_pixels.pixel(1920, 1920).unwrap().alpha(),
+            0,
+            "an absolute reference outside the SVG directory must not load"
+        );
+
+        let _ = std::fs::remove_file(parent_drawing);
+        let _ = std::fs::remove_file(absolute_drawing);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_to_image_outside_svg_directory_is_not_loaded() {
+        use std::os::unix::fs::symlink;
+
+        let base = std::env::temp_dir().join(format!("concat-svg-symlink-{}", std::process::id()));
+        let inner = base.join("svg");
+        std::fs::create_dir_all(&inner).unwrap();
+
+        let mut dot = resvg::tiny_skia::Pixmap::new(4, 4).unwrap();
+        dot.fill(resvg::tiny_skia::Color::from_rgba8(255, 0, 0, 255));
+        let outside = base.join("outside.png");
+        std::fs::write(&outside, dot.encode_png().unwrap()).unwrap();
+        symlink(&outside, inner.join("alias.png")).unwrap();
+
+        let svg = inner.join("symlink.svg");
+        std::fs::write(
+            &svg,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><image width="100" height="100" href="alias.png"/></svg>"#,
+        )
+        .unwrap();
+        let drawing = readable(&svg).unwrap();
+        let pixels = resvg::tiny_skia::Pixmap::decode_png(&std::fs::read(&drawing).unwrap()).unwrap();
+        assert_eq!(
+            pixels.pixel(1920, 1920).unwrap().alpha(),
+            0,
+            "a symlink must not escape the SVG directory"
+        );
+
+        let _ = std::fs::remove_file(drawing);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn not_an_svg_says_so() {
         let dir = std::env::temp_dir().join(format!("concat-svg-bad-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

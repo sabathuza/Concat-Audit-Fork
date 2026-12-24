@@ -446,3 +446,47 @@ This correction supersedes any implication that current-main `account.rs`/`packs
 5. Continue shader GPU resource-limit and device-loss review.
 6. Map VirusTotal network destinations to source call sites; avoid inferring app behavior from shared Google/Cloudflare IP ownership alone.
 7. Prepare focused patches only after compatibility tests are written; no source changes in this checkpoint.
+
+
+## Additional review — 2026-12-24 (WIB), WGSL loop-termination validation
+
+### Confirmed validation gap: syntactic break is not a termination proof
+- Source: `src/crates/concat-effects/src/shader.rs`, current fork/main blob `5fd17f045277b8ce303a4a09ac9f7c9cbe782b33`, especially `budget()`, `bounded()`, `breaks()`, and test `a_hostile_shader_is_refused_at_load`.
+- Positive controls confirmed:
+  - WGSL is parsed and validated with Naga `ValidationFlags::all()` and `Capabilities::empty()`.
+  - Bindings are checked against host-provided groups/slots and expected resource types.
+  - `budget()` traverses module functions and entry points and rejects a loop if it cannot find a syntactic `break` in the loop body (or a `break_if` in its continuing block).
+  - Existing tests reject a loop with no break and an unbounded nested loop, and accept a simple counter loop that breaks after a small constant.
+- Gap:
+  - `breaks()` returns true if **any** branch at any nested if/switch/block contains a `Break`. It does not prove that all control-flow paths reach that break, nor does it calculate a maximum iteration count.
+  - Therefore a loop such as `loop { if (uv.x < 0.0) { break; } }` appears to pass the syntactic test even though the break condition is runtime-dependent and can remain false indefinitely for some invocations. Similarly, a counter-based loop whose counter never changes toward its break condition may pass.
+  - The current tests prove rejection of a loop with no break statement, not rejection of a loop that has a break statement but may never execute it.
+- Security impact: a malicious or malformed community effect may be able to submit a non-terminating or excessively long GPU loop. Depending on backend/driver and watchdog behavior, this could stall rendering, trigger GPU timeout/device reset, or affect other GPU workloads. Static review alone does not prove a system-wide hang on every device.
+- Classification: **CONFIRMED STATIC-VALIDATION GAP / CONDITIONAL GPU AVAILABILITY RISK**. Severity should be confirmed with a regression test and runtime test across supported GPU backends; do not label it a confirmed exploitable device hang yet.
+- Recommended remediation:
+  1. Prefer a conservative statically bounded loop policy (e.g. require statically provable constant upper bounds and cap total nested iterations), or reject WGSL `loop` constructs unless the bound can be proven.
+  2. Do not treat the presence of a syntactic `break` as proof of termination.
+  3. Add adversarial compile tests for a break hidden behind a runtime condition, a non-progressing counter, nested loops with large bounds, and loops whose break condition depends on shader inputs.
+  4. Add GPU runtime tests with a watchdog/timeout and verify device-loss recovery; do not rely solely on Naga validation.
+- No source patch was applied. No tests or GPU runtime experiments were run in this pass.
+
+### Other shader controls confirmed in this pass
+- `stitch()` parses the stitched host/package WGSL and runs Naga validation with all validation flags and no optional capabilities before calling `budget()`.
+- Host resource binding allow-list and type checks are implemented.
+- The code's own comments acknowledge that community shaders execute on the user's GPU and that an endless loop can hang the device; this makes the termination proof a security-relevant control, not merely a performance optimization.
+- The manifest's pass/shrink/curve limits remain separate constraints and do not solve the loop-termination gap.
+
+## Findings register update
+- **SHADER-LOOP-001 — Confirmed static-validation gap; conditional GPU availability risk.** The shader validator only checks for the presence of a syntactic break, not that every path terminates or that iteration count is bounded. Runtime impact remains device/backend-dependent and untested.
+- **SHADER-RESOURCE-001 — Still open.** Full texture/memory/dispatch budgets and GPU device-loss recovery have not been verified.
+- **NET-REDIR-001 — Still open.** Locked ureq is 2.12.1 in `src/Cargo.lock`; wrapper's `AgentBuilder` does not explicitly configure redirect policy. Exact downgrade/cross-origin credential behavior remains unverified.
+
+## Next queue (re-prioritized)
+1. Reproduce SHADER-LOOP-001 with a compile regression test that uses a conditional break which can remain false; determine whether Naga/renderer backends reject it independently.
+2. Design and test a static iteration budget or conservative loop policy; do not patch until compatibility impact is understood.
+3. Run targeted GPU timeout/device-loss tests on Vulkan, OpenGL ES, and CPU/software paths where supported.
+4. Continue Android URI grant call-site review; current attempt to infer Kotlin file paths from package naming returned 404 for several guessed paths, so locate exact paths before drawing conclusions.
+5. Trace Automation server startup call sites and non-loopback UI confirmation.
+6. Verify ureq 2.12.1 redirect semantics from the exact crate source or a focused isolated test.
+7. Keep release-tag v0.2.14 and current-main/fork findings explicitly separated; this shader finding is against the current fork/main blob above unless the exact release tag blob is independently compared.
+

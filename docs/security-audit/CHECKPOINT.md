@@ -1406,3 +1406,14 @@ Source formatting follow-up: latest `titles.rs` blob `0d9c7431e2e9ee905ef2b6d35b
 - **Completed:** card-cache root/file checks; exclusive-temp writes; fail-closed prune; Unix regression tests defined.
 - **Not completed:** test/build/clippy/fmt execution, Windows runtime validation, exploit reproduction, parent-component and concurrent-race hardening.
 - **Next queue:** continue review of remaining filesystem sinks (`export_apart`, `record`, `logs`, `srt`, `enhance`, and model/cache callers); inspect card-cache callers; then execute Rust/Android verification when a suitable toolchain is available.
+
+
+## Checkpoint — 2026-12-24 — RECORDING-OUTPUT-SYMLINK-001
+
+- **Status:** `K:40-1-0-1-0` — source finding confirmed against upstream and fork pre-patch; remediation and regression tests committed; verification pending.
+- **Finding:** `RECORDING-OUTPUT-SYMLINK-001`; `File::create` on the new WAV destination followed symlinks, and `repair()` could update a linked target.
+- **Evidence:** upstream `jub0t/Concat@v0.2.14` blob `c16768784a77d0eca2c3c4d20963019083707de3`; fork pre-patch blob `aa8e945ef5e2063fe0f9193e1ef04fc17f40bb4d`.
+- **Patch commits:** `9a7e0dbb2a3407dfc3e04f122c83729be411c2df`, `f4f72398da3865ecdb4907e1f9e1ceff831326c8`, follow-up `c63c60d5e84eaccbd6d92f9deb6e1ae98b16534f`; latest source blob `49e4721a48d6cf7e0a4a8fedad98d852151ad4e5`.
+- **Completed:** exclusive recording-file creation; symlink checks in repair; regression tests defined; no-op read-only repair behavior preserved.
+- **Not completed:** tests/build/clippy/fmt/runtime; Windows runtime validation; path race elimination; review of UX for existing destination files.
+- **Next queue:** inspect Enhance's predictable partial output paths and remaining job/cache marker sinks, then continue the rest of `concat-host` filesystem inventory.

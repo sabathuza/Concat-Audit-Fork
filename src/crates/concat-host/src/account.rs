@@ -45,6 +45,16 @@ const PLATFORM: &str = if cfg!(target_os = "android") {
 const CONNECT: Duration = Duration::from_secs(15);
 const READ: Duration = Duration::from_secs(20);
 
+
+/// The configured Hub endpoint. Only HTTPS overrides are accepted; the
+/// built-in endpoint is used for absent, malformed, or plaintext values.
+fn configured_base(value: Option<&str>) -> String {
+    value
+        .map(|base| base.trim().trim_end_matches('/').to_owned())
+        .filter(|base| base.starts_with("https://"))
+        .unwrap_or_else(|| HUB.to_owned())
+}
+
 /// The Hub, at an address.
 #[derive(Clone, Debug)]
 pub struct Hub {
@@ -58,18 +68,20 @@ impl Default for Hub {
 }
 
 impl Hub {
-    /// The Hub itself, or the one `CONCAT_HUB` names: a copy on this
-    /// machine, for whoever is building it.
+    /// The Hub itself, or the HTTPS one `CONCAT_HUB` names: a copy on
+    /// this machine, for whoever is building it. HTTP overrides are
+    /// ignored so an accidental or hostile environment setting cannot
+    /// send the sign-in bearer token over a cleartext network.
     pub fn new() -> Hub {
-        let base = std::env::var("CONCAT_HUB")
-            .ok()
-            .map(|base| base.trim().trim_end_matches('/').to_owned())
-            .filter(|base| base.starts_with("http://") || base.starts_with("https://"))
-            .unwrap_or_else(|| HUB.to_owned());
-        Hub { base }
+        Hub {
+            base: configured_base(std::env::var("CONCAT_HUB").ok().as_deref()),
+        }
     }
 
     /// A Hub at `base`, with no slash at its end.
+    ///
+    /// HTTP is accepted here for loopback test servers. Production callers
+    /// must use HTTPS: requests after sign-in carry a bearer token.
     pub fn at(base: &str) -> Hub {
         Hub {
             base: base.trim_end_matches('/').to_owned(),
@@ -799,6 +811,22 @@ mod tests {
             }
         });
         (Hub::at(&base), asked)
+    }
+
+    #[test]
+    fn configured_hub_override_must_use_https() {
+        assert_eq!(
+            configured_base(Some("https://hub.example.test/")),
+            "https://hub.example.test"
+        );
+        assert_eq!(
+            configured_base(Some("  https://hub.example.test///  ")),
+            "https://hub.example.test"
+        );
+        assert_eq!(configured_base(Some("http://hub.example.test")), HUB);
+        assert_eq!(configured_base(Some("ftp://hub.example.test")), HUB);
+        assert_eq!(configured_base(Some("https://")), "https:");
+        assert_eq!(configured_base(None), HUB);
     }
 
     const CODE: &str = r#"{"device_code":"secret","user_code":"ABCD2345","verification_uri":"https://hub/device","verification_uri_complete":"https://hub/device?user_code=ABCD2345","expires_in":600,"interval":0}"#;

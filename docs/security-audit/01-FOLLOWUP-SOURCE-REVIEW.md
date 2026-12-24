@@ -263,3 +263,19 @@ Tests cover outside-root ProjectOpen, ProjectSave and ProjectClose(save=true), v
 Commits: 59a91954c47412f2610514e7ec6e4228136a8a34 (guard), cc3cb799a6387b2682e8a1d4a376b98a7a60de98 (tests), e916227c84b451d0c7a7f33f3451445efae21774 (test correction).
 
 **Limitations:** no Rust compilation or tests were run. This patch is not yet validated. Verify the configured roots are passed correctly by MCP/server startup, inspect every other project-file write path, and run the full concat-api test suite before closing MCP-WRITE-ROOTS-001.
+
+## 16. Empty default write-root fail-open and remediation (current fork/main)
+
+The API's empty roots vector means unrestricted writes. Before this patch, concat_server::home_root() returned an empty vector if neither HOME nor USERPROFILE was present. Server::start() selected that empty result as its effective roots and passed it to Api::restrict_writes_to(), whose empty vector is unrestricted. The MCP Headless::with_api() path likewise fell back to home_root() and passed the empty vector through. Thus a deployment without a configured home could silently run without the intended write confinement.
+
+This is recorded as MCP-EMPTY-ROOTS-001, a confirmed configuration-dependent fail-open by source inspection.
+
+Remediation committed:
+- home_root() now prefers HOME/USERPROFILE and falls back to current_dir().
+- Server::start() rejects startup if no effective root can be named.
+- Headless::with_api() uses "." as a final non-empty fallback, which does not grant unrestricted writes if canonicalization fails.
+- A unit test covers selection of home over current directory and fallback to current directory when home is absent.
+
+Commits: 9867a60986134c6c841be953ff8c96845a0f6e03, e0afb397b37b77ad2a0179eec75d1e0ad4bc9652, c0dddfdd5f92ecf4b9cc2dcfc21174280e119903.
+
+No build or test was run. Confirm that server startup and Headless API behavior fail closed under an environment with both home variables unset; only then mark this finding resolved.

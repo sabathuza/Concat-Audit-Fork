@@ -633,3 +633,6 @@ Fork commits: `b870efd2a4acf3db354d712f01979704135cb89f` adds cache-chain valida
 Upstream `jub0t/Concat@v0.2.14` `src/crates/concat-host/src/jobs.rs` blob `9e82ba932dab5a716563fad1f5be2504cded22e5` matches the fork pre-patch source. `Tripwire::arm()` followed a linked job directory and wrote the predictable `running` marker with `std::fs::write`; `tripped()` read through a linked marker; `clear()` and `Drop` removed the marker without validating the parent directory.
 
 Fork commits: `57ca33e00cb2c49876a59e603e76c81f04525b2c` validates the directory chain, creates markers exclusively, and fails closed on linked marker files; `a3026bdcad9b8feca94f17f21033be5ff1f151a3` adds Unix tests for linked directories and marker files. Latest `jobs.rs` blob `ec4f7aeaffefac81f53a7203327c825ab42c6a4c`. Source/test definitions committed only; not executed. Parent path and concurrent replacement races remain open.
+
+
+ENHANCE follow-up: commit `b3ab0a6ceaba6d78142371268e6024ba37212b00` releases the reservation handle as soon as FFmpeg has opened the partial video output, before encoding and final rename. Latest `enhance.rs` blob `6c82a62a4374553300039335bea2675a18245e7e`. No tests/build/format/runtime run; concurrent path replacement remains possible.

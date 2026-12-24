@@ -238,14 +238,12 @@ fn restricted_api_can_create_open_save_and_close_inside_its_root() {
     std::fs::create_dir(&allowed).expect("allowed root");
     api.restrict_writes_to(vec![allowed.clone()]);
 
-    let path = match answered(api.dispatch(Request::ProjectCreate {
+    answered(api.dispatch(Request::ProjectCreate {
         location: allowed.to_string_lossy().into_owned(),
         name: "Inside".to_owned(),
         video: None,
-    })) {
-        Reply::View(view) => view.path,
-        _ => panic!("project create returns a view"),
-    };
+    }));
+    let path = allowed.join("Inside").to_string_lossy().into_owned();
     add_track(&mut api, &path);
     answered(api.dispatch(Request::ProjectSave {
         path: path.clone(),

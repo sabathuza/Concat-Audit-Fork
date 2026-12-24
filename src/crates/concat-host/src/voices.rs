@@ -170,7 +170,7 @@ pub fn list(dir: &Path) -> Vec<SavedVoice> {
             let bytes = std::fs::read(manifest).ok()?;
             let mut voice: SavedVoice = serde_json::from_slice(&bytes).ok()?;
             let folder_name = folder.file_name()?.to_string_lossy();
-            if voice.id != folder_name || !is_regular_file(&folder.join("sample.wav")) {
+            if voice.id != folder_name.as_ref() || !is_regular_file(&folder.join("sample.wav")) {
                 return None;
             }
             voice.picture = voice.picture.filter(|file| {

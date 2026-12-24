@@ -376,3 +376,13 @@ A fresh complete review of all seven `.github/workflows/*.yml` files corrected t
 - Android signing secrets are present only in the dedicated signing step, gated by `inputs.sign && matrix.ship`.
 
 CI-PERMISSIONS-001 is closed as **not substantiated** for current fork/main. Residual work is to audit the exact pinned contributor-assistant action and validate effective permissions via actual workflow runs. The Actions API returned zero workflow runs for main during this pass; no successful CI execution is claimed.
+
+## 19. CLA contributor pagination gap in pinned workflow action (upstream v0.2.14 and current fork/main)
+
+The upstream v0.2.14 `.github/workflows/terms.yml` and fork/main copy invoke `contributor-assistant/github-action` at immutable commit `ca4a40a7d1004f18d9960b404b97e5f30a505a08` (v2.6.1). The action manifest executes `dist/index.js`, not TypeScript source at runtime.
+
+Inspection of the pinned compiled artifact (blob `00fffc311fbc3026bda4126528fa92f39264adf6`) confirms its `getCommitters()` GraphQL query uses `commits(first: 100, after: $cursor)` and asks for `pageInfo.endCursor` and `hasNextPage`, but passes an empty cursor once and never loops or requests later pages. Only the first 100 commits contribute to the action's CLA signer set.
+
+The adjacent `signed-off` job does use `gh api --paginate`, but checks only the `Signed-off-by` trailer (DCO); it does not enumerate CLA confirmations. Therefore a PR with more than 100 commits can contain an additional contributor after page one who is not evaluated by the CLA action. Record as **CI-CLA-PAGINATION-001**, a confirmed contributor-policy bypass. It is not a Concat product/runtime vulnerability.
+
+Remediation recommendation: replace or wrap the action with complete paginated commit enumeration and fail closed on incomplete pages. Add an integration test for a PR with >100 commits and a not-yet-confirmed contributor only on a later page. The workflow/action was not modified in this pass.

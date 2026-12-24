@@ -182,10 +182,15 @@ impl Headless {
 
     /// An API made by the caller - a test's, over a scratch folder.
     pub fn with_api(mut api: Api) -> Headless {
-        let roots: Vec<PathBuf> = std::env::var_os("CONCAT_MCP_ROOTS")
+        let mut roots: Vec<PathBuf> = std::env::var_os("CONCAT_MCP_ROOTS")
             .map(|roots| std::env::split_paths(&roots).collect())
             .filter(|roots: &Vec<PathBuf>| !roots.is_empty())
             .unwrap_or_else(concat_server::home_root);
+        // A missing HOME/USERPROFILE and an unavailable current directory
+        // must not turn an MCP API into an unrestricted writer.
+        if roots.is_empty() {
+            roots.push(PathBuf::from("."));
+        }
         api.add_capability("mcp");
         if api.roots().is_empty() {
             api.restrict_writes_to(roots);

@@ -97,3 +97,19 @@ A proposed patch was prepared locally to make `CONCAT_HUB` HTTPS-only and add te
 ## Evidence limitations
 
 This checkpoint is based on source paths and screenshots described during the audit, not a complete independent rebuild, runtime instrumentation session, or exhaustive whole-repository review. VirusTotal 0/60 is a point-in-time scan result only. Findings must be updated as additional evidence is collected.
+
+
+## Follow-up review (2026-12-24)
+
+A separate static review of upstream `main` was recorded in `docs/security-audit/01-FOLLOWUP-SOURCE-REVIEW.md`. It is intentionally distinguished from the v0.2.14 release audit because exact tagged source paths could not be retrieved through the current Contents fetch route.
+
+Newly documented:
+- `CONCAT_HUB` accepts HTTP as well as HTTPS; bearer tokens are sent on authenticated Hub requests. This is a confirmed configuration-dependent transport risk. HTTPS-only mitigation remains proposed, not applied.
+- Pack ingestion has substantial signed-index, size, ID/path allow-list, digest, manifest identity, staging, and rename controls. Loader/shader sandbox and signed-index root/key-rotation audit remain open.
+- MCP TCP is opt-in through `Config.json`, token-authenticated, and unencrypted. Non-loopback use needs an encrypted tunnel; actual application call sites/defaults remain to be traced.
+- Discovery file is written atomically with Unix mode 0600 and PID-aware cleanup.
+- CI actions are pinned to commit SHAs; prebuilt dependencies have SHA-256 pins; Dependabot covers Cargo and Actions weekly. Explicit least-privilege workflow permissions and an in-workflow dependency vulnerability scanner were not identified in the inspected CI file.
+
+Do not treat these main-branch observations as confirmed properties of the v0.2.14 APK until the tagged source is independently retrieved and compared.
+
+Latest audit documentation commit: `0639554772d62f49a5e90607da217f9317c450b7`.

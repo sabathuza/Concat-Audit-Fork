@@ -504,7 +504,7 @@ fn resolved_cache() -> &'static Mutex<Recent<ResolvedKey, Arc<Mask>>> {
 
 /// The mask in `file`, from memory when it has been read before.
 fn load(file: &Path) -> Option<Arc<Mask>> {
-    if !is_regular_mask_file(file) {
+    if !file.parent().is_some_and(is_safe_mask_directory) || !is_regular_mask_file(file) {
         return None;
     }
     if let Some(hit) = mask_cache()

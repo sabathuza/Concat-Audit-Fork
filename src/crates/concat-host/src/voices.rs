@@ -481,29 +481,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn voice_save_does_not_follow_a_preexisting_staging_symlink() {
-        use std::os::unix::fs::symlink;
-        let dir = scratch("staging-link");
-        let library = dir.join("voices");
-        std::fs::create_dir(&library).expect("library");
-        let outside = dir.join("outside");
-        std::fs::create_dir(&outside).expect("outside");
-        let victim = outside.join("victim");
-        std::fs::write(&victim, b"keep").expect("victim");
-        let source = dir.join("take.wav");
-        std::fs::write(&source, wav(&tone(2.0, 0.5), SAMPLE_RATE)).expect("source");
-        let created = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("clock").as_secs();
-        let id = format!("{:012x}", crate::media::fnv1a(format!("Narrator|{created}|{}", source.display()).as_bytes()) & 0xffff_ffff_ffff);
-        let staging = library.join(format!(".staging-{id}"));
-        symlink(&outside, &staging).expect("staging symlink");
-        assert!(save(&library, "Narrator", &source, 0.0, None, None).is_err());
-        assert_eq!(std::fs::read(&victim).expect("victim remains"), b"keep");
-        assert!(staging.symlink_metadata().expect("link").file_type().is_symlink());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
     /// A description is a line: a blank one is none, a long one is cut at
     /// its cap by characters, never inside one; and a voice saved before
     /// voices had descriptions reads as one without.

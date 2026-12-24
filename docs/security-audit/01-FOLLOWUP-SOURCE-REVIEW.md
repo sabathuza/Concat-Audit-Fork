@@ -400,3 +400,12 @@ The upstream v0.2.14 docs/MCP.md and current fork docs previously told users to 
 ## 20. Android media-copy cancellation checks (current fork/main)
 
 The earlier copy cleanup helper has been extended to accept a cancellation callback. EditorViewModel.copyIn() supplies the current coroutine context's ensureActive() check; the helper checks before each read and after EOF, so cancellation observed during a multi-chunk copy deletes the newly created partial file and propagates CancellationException. A JVM regression test injects cancellation after the first chunk. Commits: bfcf3114dedddd706896b662c0231acce2264a25, a0f66350bef8bc7d64d67f810fd0216ed8f5a247, c8bbf33b5f153ba900ca4bc240478659df55094. No Gradle test execution has been performed. Cancellation after a completed copy but before the later API import/replace operation has committed remains an open lifecycle case.
+### v0.2.14 Android component exposure review
+
+The full upstream v0.2.14 AndroidManifest.xml (blob 8c6279c76ebd0d30c26fd400b10f7e0fcaeba757) was reviewed, not only the provider stanza:
+- MainActivity is exported=true with only the standard MAIN/LAUNCHER intent filter; no custom deep-link or browsable filter appears in this manifest.
+- ExportService is exported=false.
+- FileProvider is exported=false with grantUriPermissions=true and the narrow cache exports/app log paths from file_paths.xml.
+- Declared permissions are RECORD_AUDIO, INTERNET, FOREGROUND_SERVICE, FOREGROUND_SERVICE_MEDIA_PROCESSING, FOREGROUND_SERVICE_DATA_SYNC, POST_NOTIFICATIONS, and WRITE_EXTERNAL_STORAGE capped at maxSdkVersion=28. No SMS, contacts, location, camera, or broad media-read permission appears in this manifest.
+
+This is a positive source-level result, not proof of merged-manifest behavior, runtime grants, or APK equivalence. The Android build's merged manifest and APK binary remain uninspected.

@@ -1240,12 +1240,11 @@ fn is_regular_pcm_file(path: &Path) -> bool {
     metadata.is_file() && !metadata.file_type().is_symlink()
 }
 
-fn reserve_pcm_temporary(path: &Path) -> Result<std::fs::File, String> {
+fn reserve_pcm_temporary(path: &Path) -> std::io::Result<std::fs::File> {
     std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(path)
-        .map_err(|error| format!("could not create {} exclusively: {error}", path.display()))
 }
 
 fn create_pcm_temporary(directory: &Path, key: &str) -> Result<(PathBuf, std::fs::File), String> {
@@ -1257,11 +1256,7 @@ fn create_pcm_temporary(directory: &Path, key: &str) -> Result<(PathBuf, std::fs
             std::process::id(),
             sequence
         ));
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
+        match reserve_pcm_temporary(&path) {
             Ok(file) => return Ok((path, file)),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(format!("could not create {} exclusively: {error}", path.display())),
@@ -2624,7 +2619,7 @@ mod tests {
         symlink(&outside, root.join("cache")).expect("cache symlink");
         let dir = root.join("cache/audio");
         assert!(ensure_audio_directory(&dir).is_err());
-        assert!(sweep_plan(&dir, &HashSet::new(), 1024).is_none());
+        assert!(sweep_plan(&dir, &std::collections::HashSet::new(), 1024).is_none());
         assert_eq!(std::fs::read(&sentinel).expect("sentinel remains"), b"keep");
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&outside);

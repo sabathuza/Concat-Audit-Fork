@@ -659,3 +659,6 @@ PLAYBACK follow-up: `ddea75f887c874e5d9d44116ca5209a72d74ef2d` changes the exclu
 Upstream `jub0t/Concat@v0.2.14` `src/crates/concat-vision/src/stabilize/store.rs` blob `768a28f06c1dd9472b43c17e2aca0cc454fa5ecd` matches the fork pre-patch source. `Motion::read()` followed linked motion directories/files; `Motion::write()` created a predictable `motion.part` with `std::fs::write`, then renamed it. A symlink at the partial path could redirect the write, and a linked cache root redirected motion cache access.
 
 Fork commits: `69596f59350315ab8d9b17d6ba27979ccc455b85` validates cache components and file types and uses exclusive partial creation; `2b85ef980961549f2a18d56fc15c25240c557540` adds Unix tests for linked cache root and partial file. Latest `store.rs` blob `1776f9b7484f1d10d5f43ffe40f79a789a246f9a`. Source/test definitions committed only; not executed. Concurrent path replacement remains possible.
+
+
+REVERSE follow-up: `5405a2f9ad76c8d71a4c361ed6b5f8491529e8be` moves mux-output reservation before the audio mix and drops the reservation when the mux writer is invoked, keeping the media error type unchanged. Latest `reverse.rs` blob `12fbf6e3f61df41ed11d99343d7d24c221ffc255`. Tests/build/runtime not run.

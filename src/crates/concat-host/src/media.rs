@@ -1276,6 +1276,28 @@ mod tests {
         assert!(project.join("cache").symlink_metadata().expect("link").file_type().is_symlink());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn artwork_cache_refuses_a_symlinked_cache_directory() {
+        use std::os::unix::fs::symlink;
+
+        let scratch = tempfile::tempdir().expect("scratch");
+        let project = scratch.path().join("project");
+        let outside = scratch.path().join("outside");
+        std::fs::create_dir(&project).expect("project");
+        std::fs::create_dir(&outside).expect("outside");
+        std::fs::write(project.join("concat.json"), b"{}").expect("manifest");
+        let victim = outside.join("victim.bin");
+        std::fs::write(&victim, b"keep").expect("victim");
+        symlink(&outside, project.join("cache")).expect("cache symlink");
+
+        let root = project.to_string_lossy().into_owned();
+        assert!(artwork_file(&root, "poster.jpg").is_err());
+        assert!(write_artwork(&root, "poster.jpg", b"overwrite").is_err());
+        assert_eq!(std::fs::read(&victim).expect("victim remains"), b"keep");
+        assert!(project.join("cache").symlink_metadata().expect("link").file_type().is_symlink());
+    }
+
     #[test]
     fn cache_keys_are_stable() {
         // Pinned: a changed hash would orphan every project's caches.

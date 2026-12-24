@@ -111,7 +111,8 @@ pub struct Config {
     pub token: Option<String>,
     /// The folders the API may write under: a created project, an
     /// instantiated template, an export, a preview file. Empty means the
-    /// user's home ([`home_root`]); to write anywhere, name `/`.
+    /// default from [`home_root`] (home, or current directory if no home
+    /// can be named); to write anywhere, explicitly name `/`.
     pub roots: Vec<PathBuf>,
     /// Where to list the JSON-RPC address and the token while the server
     /// runs, for a program on this machine to find it - `concat --mcp`,

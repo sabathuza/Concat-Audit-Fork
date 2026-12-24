@@ -1489,3 +1489,6 @@ PLAYBACK follow-up: `ddea75f887c874e5d9d44116ca5209a72d74ef2d` uses typed I/O er
 - **Completed:** cache-chain validation; linked motion-file rejection; exclusive partial creation; Unix regression tests defined.
 - **Not completed:** Rust tests/build/clippy/fmt/runtime; Windows runtime validation; concurrent replacement hardening.
 - **Next queue:** continue filesystem sink inventory across remaining host/media modules; inspect other caches and re-evaluate cross-process partial-file semantics.
+
+
+REVERSE follow-up: `5405a2f9ad76c8d71a4c361ed6b5f8491529e8be` reserves mux output before mixing and releases it when mux starts; latest `reverse.rs` blob `12fbf6e3f61df41ed11d99343d7d24c221ffc255`. Not executed.

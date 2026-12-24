@@ -1645,3 +1645,13 @@ REVERSE follow-up: `5405a2f9ad76c8d71a4c361ed6b5f8491529e8be` reserves mux outpu
 3. Inventory built-in WGSL loop usage and package compatibility before considering a conservative static termination policy.
 4. Continue filesystem sink review in remaining media/import/export and Android URI handling; prioritize path-based reopen after exclusive reservation.
 5. Once a Rust/Android toolchain is available, run formatter, focused tests, workspace checks and platform-specific tests. Do not infer test success from committed test definitions.
+
+
+## Continuation — updater production call-chain trace — 2026-12-24 20:11 WIB
+
+- Reviewed `src/crates/concat/src/panes/settings.rs` blob `117bbf0c90128dd84db867b11b23cedd54b88870`.
+- Production update flow is linear: selected `Release` is taken from the release list fetched from GitHub; `fetch_package(&release, kind)` obtains and parses that release's manifest; only its returned `Package` is passed to `download_package()`; the returned verified path is then passed to `install()`. No UI text field or user-supplied arbitrary package path was observed in this caller.
+- This materially lowers the reachability of the original package-name bypass in the normal UI path. The public API boundary check remains useful defense in depth for other/future callers, but `UPDATE-PACKAGE-API-001` should not be represented as a confirmed remotely exploitable issue.
+- The app-layer caller is desktop `concat/src/panes/settings.rs`; Android's `ModelStore.kt` uses the host model RPC for model downloads and does not call the desktop release updater. This is consistent with Android app-store/update distribution.
+- No other production `download_package()` or `install()` caller was identified in the reviewed call-chain. Repository-wide code search indexing returned no results, so this conclusion is based on the identified UI caller and module export, not a formal exhaustive compiler call graph.
+- No source change in this pass. Current checkpoint documentation commit: to be recorded below.

@@ -228,7 +228,8 @@ Source changes in the branch:
 Regression tests added to `project_close_tests.rs`:
 1. Opening a project outside the configured roots is refused and leaves no project lock file.
 2. Saving a project that was already open before roots were narrowed is refused; close-with-save is also refused and the session remains held.
-3. A project inside an allowed root can be created, saved, closed, reopened, and closed without saving.
+3. An in-root symlink pointing to an outside project is refused without creating a lock in the target.
+4. A project inside an allowed root can be created, saved, closed, reopened, and closed without saving.
 
 Current validation status:
 - Changes and tests are committed on the draft PR branch.

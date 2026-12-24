@@ -921,3 +921,25 @@ The earlier tag-name attempt against the audit fork was not the release source. 
 Therefore MCP-WRITE-ROOTS-001, MCP-EMPTY-ROOTS-001, SHADER-LOOP-001, ANDROID-IMPORT-PARTIAL-001, ANDROID-IMPORT-SIZE-001, and the reviewed MCP TCP transport risk are attributable to upstream v0.2.14 source, subject to the same source-vs-runtime limitations. The fork fixes do not modify the upstream v0.2.14 release. HUB-HTTP-001 and pack trust-chain observations remain current fork/main only because account.rs and packs.rs are absent from the v0.2.14 tag tree.
 
 The exact upstream source was inspected; the distributed Android APK binary itself has not been independently decompiled or compared byte-for-byte to this tag.
+
+### Session close checkpoint — 2026-12-24
+
+**Durable work completed in this pass**
+- Verified the exact upstream v0.2.14 tag in jub0t/Concat, not the audit fork. Confirmed the MCP write-root bypass, empty-home-root fail-open, shader loop validation weakness, and Android partial media-copy cleanup issue in the release source.
+- Committed a fork-side MCP open/save write-root guard and tests for outside-root, in-root, close-save, and Unix symlink cases.
+- Committed a fork-side fail-closed default-root correction for missing HOME/USERPROFILE and tests for home/current-directory selection.
+- Committed a fork-side Android partial-copy cleanup helper, unique target creation, and JVM tests.
+- Added shader regression tests for unreachable conditional break, constant-false break_if, and switch-local break. No shader production fix was made.
+- Updated the findings register and source review with exact v0.2.14 blob SHAs and strict source-vs-binary limitations.
+
+**Test/build state:** no Cargo test, Kotlin/Gradle test, APK build, Android device test, GPU runtime test, or exploit reproduction was run. GitHub showed no workflow runs/status checks for the Android test commit when checked. Do not claim the fixes are verified. The upstream v0.2.14 release itself is unchanged by commits to this fork.
+
+**Highest-priority next actions**
+1. Run Rust tests: cargo test -p concat-api --lib; cargo test -p concat-server; cargo test -p concat-mcp; and the focused concat-effects shader test. Fix any compile/test issues first.
+2. Run Android unit tests: ./gradlew :app:testDebugUnitTest (from android-native); resolve any test failures.
+3. Review and correctly repair SHADER-LOOP-001; the new tests are intentionally failing regression coverage until a sound control-flow fix is implemented.
+4. Verify all other API disk-write paths and transport startup roots; test MCP over the actual JSON-RPC and stdio backends.
+5. Assess the complete-copy/later-import failure orphan case without deleting referenced media; design reference-aware cleanup.
+6. Continue the exact v0.2.14 review of remaining Android components, permissions, network security and dependency/build chain. APK binary decompilation/integrity comparison remains outstanding.
+
+Latest verified source/doc commits in this pass include 87e0ca30041005d971d0183c9f99006fdfc9c8a5 and the subsequent checkpoint update.

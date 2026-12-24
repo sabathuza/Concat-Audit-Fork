@@ -22,6 +22,10 @@ name: Release
 # The release is created as a draft. A person looks it over - the notes,
 # the files - and publishes it from the Releases page; nothing reaches
 # the updater or the downloads page before then.
+# Every workflow starts read-only; publishing jobs opt into write explicitly.
+permissions:
+  contents: read
+
 on:
   push:
     tags: ["v*"]

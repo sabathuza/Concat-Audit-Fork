@@ -715,6 +715,9 @@ impl Api {
 
     /// [`Request::ProjectOpen`].
     pub fn open(&mut self, path: &str) -> Result<EditorView, ApiError> {
+        // Opening claims the project and may create its lock file. A
+        // configured write root therefore constrains this side effect too.
+        self.writable(path)?;
         let key = key_of(path);
         if let Some(session) = self.sessions.get(&key) {
             return Ok(view_of(session, None));
@@ -785,6 +788,9 @@ impl Api {
 
     /// [`Request::ProjectSave`].
     pub fn save(&mut self, path: &str, name: Option<&str>) -> Result<(), ApiError> {
+        // Re-check at the disk-write boundary: roots may have been narrowed
+        // after the session was opened.
+        self.writable(path)?;
         self.session_mut(path)?.save(name).map_err(ApiError::failed)
     }
 

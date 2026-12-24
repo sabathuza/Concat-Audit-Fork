@@ -1655,3 +1655,51 @@ REVERSE follow-up: `5405a2f9ad76c8d71a4c361ed6b5f8491529e8be` reserves mux outpu
 - The app-layer caller is desktop `concat/src/panes/settings.rs`; Android's `ModelStore.kt` uses the host model RPC for model downloads and does not call the desktop release updater. This is consistent with Android app-store/update distribution.
 - No other production `download_package()` or `install()` caller was identified in the reviewed call-chain. Repository-wide code search indexing returned no results, so this conclusion is based on the identified UI caller and module export, not a formal exhaustive compiler call graph.
 - No source change in this pass. Current checkpoint documentation commit: to be recorded below.
+
+
+## Continuation — Android media import, URI handling, and export review — 2026-12-24 WIB
+
+### Source scope and exact-release comparison
+- Fork files reviewed:
+  - `android-native/app/src/main/AndroidManifest.xml` blob `d8908deca426b0fdea4bf29464be474bb3070a50`
+  - `android-native/app/src/main/res/xml/file_paths.xml` blob `96df817113727e18bf9ba2e25a754e15880d11df`
+  - `android-native/app/src/main/java/app/concat/editor/ConcatApplication.kt` blob `9d6c2fdc47ec40041d6054243407a29fdf63bad9`
+  - `ui/editor/EditorScreen.kt` blob `e365200f9e063fd0eb1b9673d2494383d93b63a2`
+  - `ui/editor/EditorViewModel.kt` blob `559c52aa8bd12190a103df377f16137e287f3502`
+  - `ui/editor/MediaImport.kt` blob `a6b0320ab1dee908befc832c1743cdf4a21d49e4`
+  - `api/ConcatApi.kt` blob `77521f435402ee296dff925c16faec0859f086a7`
+  - `export/ExportManager.kt` blob `15223daaffbe00f948a5af5382a9ee754c51e17f`
+  - `export/ExportService.kt` blob `953a941cff27a1b5a32dca2440a4a50d1f779b0e`
+  - `media/MediaCache.kt` blob `2e1b520c5403836546826fc6fee007eaa1caa6e8`
+- Exact upstream tag `jub0t/Concat@v0.2.14` has `EditorViewModel.kt` blob `5e04f1d7bd198a2bd7f699e17e07236d00179c12`; the standalone `MediaImport.kt` helper path is not present at that tag. The tag's older `copyIn()` used a timestamp/name-derived destination with ordinary output-stream creation and did not have the fork's unique temp-file/cancellation/failure-cleanup helper. The fork is therefore hardened in this area compared with the tagged source.
+- Upstream `src/crates/concat-host/src/media.rs` blob `1456639f2ed4f2aa94f1094a9234807b38e32573` contains a 64 MiB cap for `read_bytes()`, but that helper is for whole-file reads such as still/font assets; it is not an import-copy cap and does not limit the ContentResolver-to-`filesDir/media` copy. Do not mistake it for a bound on imported video/audio size.
+
+### Android URI and import flow — confirmed source behavior
+- Main UI uses Android Photo Picker for images/videos (multi-select bounded to 50 or 10 depending on action), and Storage Access Framework `OpenDocument(s)` for audio/replacement audio. Cover/replacement images use Photo Picker. No persistable URI grant is explicitly taken; the app copies the selected stream immediately into private storage, so it does not rely on long-lived URI access after the copy.
+- `copyIn(uri)` queries `OpenableColumns.DISPLAY_NAME`, opens a ContentResolver input stream, and copies it into `app.mediaDir` under app-private `filesDir/media`. The helper sanitizes the display name to ASCII filename characters, limits the suffix to 80 characters, creates a unique temp file, checks coroutine cancellation during copy, and deletes only that new partial file on failure.
+- `withPickedFile()` cleans up a copied file if the consuming action fails or cancellation occurs before adoption. On successful media import/replacement/cover adoption, the file remains in private media storage as expected by the engine. Subtitle import deletes its temporary copy after parsing.
+- FileProvider is `exported=false`, grants URI permissions explicitly, and exposes only `cache/exports/` and `files/app.concat.editor/logs/`. It does not expose the entire files/cache roots.
+- Manifest permissions reviewed: INTERNET, RECORD_AUDIO, foreground-service types, POST_NOTIFICATIONS, and WRITE_EXTERNAL_STORAGE limited to API 28 and below. Launcher activity is exported with only MAIN/LAUNCHER filter; ExportService and FileProvider are not exported. No broad storage permission on modern Android was found in this manifest.
+- These are source-level observations; Android runtime permission/URI behavior was not exercised on a device or emulator.
+
+### ANDROID-IMPORT-RESOURCE-001 — Unbounded imported stream / storage exhaustion candidate
+- Evidence: fork `EditorViewModel.kt` `copyIn(uri)` opens the selected ContentResolver stream and calls `copyToMediaDirectory(input, app.mediaDir, name)`; `MediaImport.kt` copies until EOF with cancellation checks but no byte ceiling, free-space threshold, per-file cap, or aggregate media-directory quota in the reviewed path.
+- The picker limits the number of selected visual assets, not the bytes per file or total bytes. SAF audio selection also has no source-level byte limit in this path.
+- A very large or non-terminating provider stream can consume app-private storage until copy completion/failure. This is primarily a local/user-mediated resource-exhaustion condition: a user must select the content URI, and no remote attacker path was established.
+- The host media `MEDIA_READ_CAP = 64 MiB` applies to `read_bytes()` only and does not mitigate this copy operation.
+- Classification: **LOW-SEVERITY RESOURCE-EXHAUSTION / HARDENING CANDIDATE**, not a confirmed remote vulnerability. No proof of a malicious provider stream exploit or user-visible device-wide exhaustion was produced.
+- No patch applied yet. A safe cap needs a product decision because legitimate long/high-resolution video and audio files may be large. Potential hardening options: configurable per-file ceiling with a clear error, free-space preflight plus a hard cap, aggregate quota/cleanup policy, and a bounded streaming copy that aborts before writing beyond the configured limit. Any implementation should preserve support for intended large media and test cancellation/provider failures.
+
+### Export and cache observations
+- Export output is written beneath app cache `exports/`; the output filename is sanitized from the project title and includes a millisecond timestamp. It is passed to the engine via `export.run`. The export event's output path is then wrapped as a `File` and copied to MediaStore, or shared via the narrow FileProvider cache path if publication fails.
+- MediaStore publication creates a pending row on Android Q+, copies the file, then clears IS_PENDING; exceptions delete the inserted row. The export copy uses a 1 MiB buffer.
+- No explicit deletion/retention policy for old completed files in `cache/exports` was identified in the reviewed ExportManager. This is an additional disk-usage/cleanup question, not a confirmed security issue. Need inspect engine output cleanup and lifecycle before recommending deletion.
+- `MediaCache` uses LRU caches (24 MiB for strips, separate nearest-strip cache, 48 peak entries) and gates concurrent decoding to two requests. It bounds cached bitmap memory, but decoded input complexity/decoder resource behavior needs a separate media-parser review.
+- No path traversal was observed in the sanitized export title path. No external app can directly invoke ExportService or FileProvider based on the reviewed manifest.
+
+### Current conclusions and verification status
+- Fork media-import helper materially improves on the exact v0.2.14 tagged implementation: unique temp creation, filename sanitization, cancellation checks, and cleanup on failed adoption.
+- No confirmed URI permission bypass, FileProvider overexposure, or import path traversal was identified in these reviewed paths.
+- `ANDROID-IMPORT-RESOURCE-001` remains a low-severity candidate pending engine call-chain and product-limit review; do not describe it as remotely exploitable.
+- No patch, Android build, unit test, emulator test, malicious ContentProvider test, storage exhaustion reproduction, or runtime permission test was performed in this pass.
+- Remaining next work: inspect complete native `media.import` request dispatch and parser/decode call chain; determine whether any downstream byte/time/resource bounds exist; inspect export output cleanup and cache lifecycle; inspect Android backup/data-extraction policy and release build manifest merging; then compare the relevant source at exact upstream tag and fork.

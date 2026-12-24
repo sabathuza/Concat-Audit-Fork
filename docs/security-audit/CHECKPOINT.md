@@ -1606,3 +1606,42 @@ REVERSE follow-up: `5405a2f9ad76c8d71a4c361ed6b5f8491529e8be` reserves mux outpu
 3. Inspect `AppDirs` data-directory creation/permissions and the model verifier; assess whether a concurrent local process can replace the partial path between digest verification and rename.
 4. Review macOS `hdiutil` mountpoint and `ditto` destination semantics with pre-planted symlink/file/directory paths; verify rollback behavior.
 5. Reproduce or disprove the shader conditional-break termination gap with a regression test; GPU runtime impact remains untested.
+
+
+## Continuation — updater permissions, shader validator, and CI workflow review — 2026-12-24 20:06 WIB
+
+### Updater staging / TOCTOU threat-model refinement
+- Re-read fork `src/crates/concat-host/src/dirs.rs` (blob `17a852d50cf480f1550827089da3d591a590a0ce`) and `updates.rs` (blob `1146888a91c9a28a5932b8bf998ffb1cf87992c6`).
+- `AppDirs::locate()` derives the update directory from the per-user app data location (macOS Application Support, Windows APPDATA/LOCALAPPDATA, Linux/XDG, or an explicitly user-created portable folder). The directory is created lazily by the updater; no explicit Unix mode/Windows ACL hardening for the update parent was identified in the reviewed code.
+- The final `updates` component is checked with `symlink_metadata` after `create_dir_all`, and Windows reparse points are rejected. This does not validate every ancestor component and is path-based rather than handle-relative.
+- Security significance is conditional: on Android, the app's private sandbox normally prevents another ordinary app from writing this directory; on desktop, a process running as the same user or a deliberately shared/portable directory may be able to race it. No evidence of an unauthenticated remote actor reaching this directory was established.
+- `models::verify()` hashes by opening the pathname, then `download_package()` renames that pathname afterwards. The possible replacement window is therefore real at the path-operation level, but exploitability depends on write access to the parent staging directory. Keep `UPDATE-TOCTOU-001` as a local race hypothesis / hardening item, not a confirmed remote vulnerability.
+
+### Shader loop validation — current source reconfirmed
+- Current fork `src/crates/concat-effects/src/shader.rs` blob: `78c72999d16b7c81b627910941de9faaa1d6292b`.
+- The current validator has improved since the earlier review: it excludes constant-false branches, constant-false `break if`, switch-local breaks, and nested-loop breaks when assessing an enclosing loop. Regression test `unreachable_and_switch_local_breaks_do_not_bound_a_loop` covers these cases.
+- Remaining gap: for a runtime-dependent `if`, `breaks()` returns true if either branch contains a break. A loop such as `loop { if (uv.x < 0.0) { break; } }` can still pass although invocations for which the condition remains false do not terminate. The code comments explicitly describe this as a limitation, not a proof of termination.
+- Classification remains `SHADER-LOOP-001`: confirmed static-validation gap / conditional GPU availability risk. No device hang is claimed or reproduced. A conservative policy change could reject legitimate content, so no source patch was applied without compatibility inventory and a policy decision.
+- No GPU runtime watchdog/device-loss tests were run.
+
+### GitHub Actions workflow review — source-level positive controls
+- Reviewed current fork blobs:
+  - `.github/workflows/ci.yml` `b40aa75f92fcaf0108a19bf3dc47624b19610ea3`
+  - `.github/workflows/mobile.yml` `c9e50136ae7999eea3e2b6f749b67d223395da91`
+  - `.github/workflows/release.yml` `f399098fa2d73efc3749b2d8ad1815e9e9007f4e`
+  - `.github/workflows/build-app.yml` `31cd35c31ef8c16b65111229f74f028de2cfd4b1`
+- Observed controls: default workflow permissions are `contents: read`; release publishing elevates only its publish job to `contents: write`; third-party actions are pinned to full commit SHAs; release tags are regex-validated and checked against the checked-out Cargo version; release build jobs run CI against the tag before publishing; Android signing secrets are only consumed in the reusable mobile workflow's `inputs.sign && matrix.ship` step, and the release caller sets `sign: true` only in the tag/manual release workflow.
+- No `pull_request_target` or `workflow_run` trigger was found in these four workflows. This is a source review of these files only; it does not assess repository branch protection, environment approvals, secret settings, or org-level Actions policy.
+- No workflow-level vulnerability scanner was found in the inspected CI file; this remains a coverage gap rather than proof of vulnerable dependencies.
+- No workflow source change was made.
+
+### Verification status
+- GitHub Actions API returned zero runs associated with patch commit `459985e6f1171b2c060f7767bf48726bf3635c0d`; combined commit status also returned no statuses. This does not prove Actions are disabled, nor that the patch passes.
+- Rust formatting, compilation, tests, clippy, Android build, macOS runtime and GPU runtime remain unexecuted.
+
+### Next queue
+1. Locate and inspect every production caller of `updates::download_package` / `updates::install` using the full repository tree and app-layer sources; verify only manifest-derived packages reach the installer.
+2. Compare current `concat-effects/src/shader.rs` against exact upstream v0.2.14 and determine whether the loop-budget gap exists in the APK tag or only current main/fork.
+3. Inventory built-in WGSL loop usage and package compatibility before considering a conservative static termination policy.
+4. Continue filesystem sink review in remaining media/import/export and Android URI handling; prioritize path-based reopen after exclusive reservation.
+5. Once a Rust/Android toolchain is available, run formatter, focused tests, workspace checks and platform-specific tests. Do not infer test success from committed test definitions.

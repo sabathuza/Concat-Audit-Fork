@@ -449,9 +449,33 @@ pub fn cache_dir(dirs: &AppDirs) -> PathBuf {
     dirs.data.join("sounds")
 }
 
+/// Creates the downloaded-sound cache without following its final component.
+fn ensure_sound_cache_directory(dir: &Path) -> Result<(), String> {
+    if is_real_directory(dir) { return Ok(()); }
+    match std::fs::symlink_metadata(dir) {
+        Ok(_) => return Err(format!("refusing non-directory sound cache {}", dir.display())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("could not inspect sound cache {}: {error}", dir.display())),
+    }
+    let parent = dir.parent().ok_or_else(|| format!("invalid sound cache path {}", dir.display()))?;
+    std::fs::create_dir_all(parent)
+        .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
+    std::fs::create_dir(dir)
+        .or_else(|error| {
+            if error.kind() == std::io::ErrorKind::AlreadyExists && is_real_directory(dir) { Ok(()) } else { Err(error) }
+        })
+        .map_err(|error| format!("could not create sound cache {}: {error}", dir.display()))?;
+    if !is_real_directory(dir) { return Err(format!("refusing non-directory sound cache {}", dir.display())); }
+    Ok(())
+}
+
 /// The manifest as last fetched, when it has been.
 pub fn cached_catalogue(dirs: &AppDirs) -> Option<Catalogue> {
-    let bytes = std::fs::read(cache_dir(dirs).join("manifest.json")).ok()?;
+    let dir = cache_dir(dirs);
+    if !is_real_directory(&dir) { return None; }
+    let manifest = dir.join("manifest.json");
+    if !is_regular_file(&manifest) { return None; }
+    let bytes = std::fs::read(manifest).ok()?;
     Catalogue::parse(&bytes).ok()
 }
 
@@ -485,8 +509,8 @@ pub fn fetch_catalogue(dirs: &AppDirs) -> Result<Option<Catalogue>, String> {
         .map_err(|error| format!("the sound list did not arrive: {error}"))?;
     let catalogue = Catalogue::parse(&bytes)?;
     let dir = cache_dir(dirs);
-    if std::fs::create_dir_all(&dir).is_ok() {
-        let _ = std::fs::write(dir.join("manifest.json"), &bytes);
+    if ensure_sound_cache_directory(&dir).is_ok() {
+        let _ = crate::projects::write_bytes_whole(&dir.join("manifest.json"), &bytes);
     }
     Ok(Some(catalogue))
 }
@@ -506,13 +530,25 @@ pub fn fetch_sound(
     cancel: &std::sync::atomic::AtomicBool,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<PathBuf, Halt> {
-    let target = cached_file(dirs, sound);
-    if target.is_file() {
-        return Ok(target);
-    }
     let dir = cache_dir(dirs);
-    std::fs::create_dir_all(&dir)
-        .map_err(|error| format!("could not create {}: {error}", dir.display()))?;
+    ensure_sound_cache_directory(&dir).map_err(Halt::Failed)?;
+    let target = cached_file(dirs, sound);
+    match std::fs::symlink_metadata(&target) {
+        Ok(metadata) if is_regular_file(&target) => {
+            if crate::models::verify(&target, &sound.sha256).is_ok() {
+                return Ok(target);
+            }
+            std::fs::remove_file(&target)
+                .map_err(|error| Halt::Failed(format!("could not remove invalid cached sound {}: {error}", target.display())))?;
+        }
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            std::fs::remove_file(&target)
+                .map_err(|error| Halt::Failed(format!("could not remove linked cached sound {}: {error}", target.display())))?;
+        }
+        Ok(_) => return Err(Halt::Failed(format!("refusing non-file cached sound {}", target.display()))),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(Halt::Failed(format!("could not inspect cached sound {}: {error}", target.display()))),
+    }
     let partial = target.with_extension("partial");
     let mut last = String::new();
     for url in crate::models::sound_sources(&sound.file) {

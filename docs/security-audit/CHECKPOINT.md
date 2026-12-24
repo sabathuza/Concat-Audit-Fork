@@ -844,7 +844,7 @@ Detailed source analysis and exact line context are appended to `docs/security-a
 - Branch: `audit/mcp-write-root-guard`
 - Head commit: `48628d3f03487bc6be45869dadee218eff1f5846`
 - Code change: `Api::open()` checks configured write roots before project open/lock acquisition; `Api::save()` re-checks roots at the disk-write boundary. `ProjectClose(save=true)` uses the guarded save path.
-- Added regression tests: (a) outside-root open is refused and does not leave a lock file; (b) a session opened before roots are narrowed cannot save or close-with-save outside the new roots and remains held after refusal.
+- Added regression tests: (a) outside-root open is refused and does not leave a lock file; (b) a session opened before roots are narrowed cannot save or close-with-save outside the new roots and remains held after refusal; (c) in-root create/save/close/reopen/close remains allowed.
 - PR remains draft/unmerged. No local Rust build/test was run. GitHub Actions run lookup returned no run for this head when checked; CI status is unknown, not passing.
 - The earlier statement that no code patch/PR was produced is superseded by this checkpoint. The finding remains open pending CI, review, and merge.
 - Scope: current fork/main only. No claim is made about upstream v0.2.14 release source/APK.

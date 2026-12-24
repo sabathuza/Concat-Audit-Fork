@@ -280,3 +280,13 @@ Source formatting follow-up (no semantic change): latest `titles.rs` blob `0d9c7
 
 
 ENHANCE-OUTPUT follow-up: commit `b3ab0a6ceaba6d78142371268e6024ba37212b00` releases the exclusive partial-video reservation immediately after FFmpeg successfully opens the output, avoiding an unnecessary open handle during final rename. Latest `enhance.rs` blob: `6c82a62a4374553300039335bea2675a18245e7e`. This does not eliminate the documented path-reopen TOCTOU window. Not executed.
+
+
+## PROXY-CACHE-SYMLINK-001 — proxy cache traversal and partial-output redirection
+
+- **Status:** confirmed source-level finding in upstream v0.2.14 and fork before remediation; fork source and regression tests committed, not executed.
+- **Evidence:** upstream `jub0t/Concat@v0.2.14`, `src/crates/concat-host/src/proxy.rs`, blob `b7a26bd6ee7909bba90bfd5168bbab9f71ba0a49`; fork pre-patch blob `0d7af8c1bb523384d6963d58dee3d8a53e690863`.
+- **Cause:** proxy files live under `project/cache/proxy`. `write()` passed a predictable `part.mp4` path to FFmpeg without validating the cache root or reserving the partial file. `sweep()` traversed the directory without root validation and removed entries by extension; `existing()` and `ensure()` accepted symlinked cache hits via `is_file()`.
+- **Impact / preconditions:** a local actor able to modify the project cache and trigger proxy generation or sweeping could redirect a proxy write or cause cache cleanup to operate through a linked directory. Not remote unauthenticated.
+- **Fork remediation:** commit `7c662b238013db19391b4254271ba4f2f42582a7` validates the project cache/proxy directory chain, rejects linked cache hits, fails closed on linked roots during sweep, and reserves the partial output with `create_new` before FFmpeg opens it. Commit `61fc3bef561cee8eb04827dc949c2f4f1b3377ca` adds Unix regression tests for a linked cache root and linked partial output. Latest `proxy.rs` blob: `7d1783a59ea39b5e925aa17655b8798b556740bd`.
+- **Limitations:** FFmpeg reopens the reserved path by name; concurrent replacement between reservation and writer open remains possible. Parent components above the project cache root are not descriptor-confined. Tests/build/format/runtime have not been run.

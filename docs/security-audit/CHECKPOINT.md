@@ -1538,3 +1538,13 @@ REVERSE follow-up: `5405a2f9ad76c8d71a4c361ed6b5f8491529e8be` reserves mux outpu
 - **Completed:** fonts/preset directory validation; symlink filtering; exclusive font installation; Unix regression tests defined.
 - **Not completed:** tests/build/clippy/fmt/runtime; Windows runtime validation; parent config path and concurrent replacement hardening.
 - **Next queue:** inspect app-layer project open/save and remaining file chooser/import paths; reconcile all new cache helpers; obtain Rust/Android toolchain for verification.
+
+
+## Session continuation update — 2026-12-24 — review through section 51
+
+- **Progress basis:** follow-up source review is now recorded through section 51. A whole-repository completion percentage remains intentionally unassigned because the full source inventory and test matrix are still open.
+- **New findings since the prior checkpoint:** 12 findings confirmed against upstream v0.2.14 and fork pre-patch across sections 39–48, 50, and 51; one additional fork source hardening item at section 49 has upstream provenance unverified. All source changes, regression-test definitions, and documentation changes are committed to the fork.
+- **Latest documentation commits:** findings register `a472c258d915bf52b4ee42d611b654b9b0a8e9b9`; source review `2f2f42b73f37a63254ece098c4a4893e24be28e6`; checkpoint `28f9779d44b2522cdf816b356e7020468da7c390`.
+- **Verification status:** GitHub Actions currently reports zero workflow runs; this is not proof that workflows are disabled. Local environment still lacks `rustc`, `cargo`, `rustfmt`, and Gradle. No source test, build, clippy, format, Android build, emulator, or runtime exploit reproduction has been performed.
+- **Unresolved engineering risks:** FFmpeg/audio writers reopen reserved pathnames; multiple directory guards use path-based checks rather than descriptor-relative traversal; Windows reparse behavior and cross-process collision/retry semantics remain untested. Preferences and font caches validate their final directories but do not fully constrain every ancestor above the application-owned directory.
+- **Next work queue:** continue app-layer project open/save, font/preset import and file chooser callsites; review all newly changed helpers for compile/API compatibility; once a suitable environment is available, run formatting, focused crate tests, workspace tests/clippy, Android Gradle verification, and Unix/Windows symlink regressions.

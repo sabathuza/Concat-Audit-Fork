@@ -592,3 +592,9 @@ Fork commits `26dada310d222c71998d1c4ce318d353dc20e78e` and `8a57be5ce6bdeead599
 
 
 Formatting-only follow-up: `titles.rs` now at blob `0d9c7431e2e9ee905ef2b6d35b1333f867e80b46` (commit `03f2244bbfb767b6f7ca31bade0900fa9d889fb6`); `templates.rs` at blob `d9e96c9d37fb8fbf11699f26b8c6926bdc07b967` (commit `ef9c26588c60ccc3862b7e12c507c67cf16926cd`). Semantics unchanged; no formatter or tests executed.
+
+## 39. CARD-CACHE-SYMLINK-001 — card/still cache symlink writes
+
+Compared upstream `jub0t/Concat@v0.2.14` `cards.rs` blob `f63edf6a426c97a454e12eb7629f6ebe6b9234b9` with fork pre-patch blob `5650a6927796a0eaafa10ec2afcef3e5fd45272b`. The same unsafe sinks exist in both: `write_card()` writes a predictable `.jpg.part` via `std::fs::write`; `still_in()` writes predictable `still.jpg`; neither validates the card-cache root. A local symlink at the partial file can redirect the write to an external target; a symlinked cache root redirects cache operations. `prune()` and `Card::is_drawn()` also followed the cache root/card file without rejecting symlinks.
+
+Fork remediation: `24f74852e06d77e2e5fc965cf9cf1cee385f879a` adds final-component directory and regular-file checks, fails closed before pruning a linked root, and uses the existing exclusive-temp replacement helper for card and still writes. `56099268d934d639d6a87692294e2ad2f911dbea` adds Unix tests for linked root, linked still, and planted partial-file symlink. Latest `cards.rs` blob `89c234ac1d2e21571310857f42efc24ca3d009da`. This is source-level remediation only; no Rust tests/build/fmt/runtime run. Parent symlinks and TOCTOU remain limitations.

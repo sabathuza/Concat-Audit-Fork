@@ -26,7 +26,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use concat_core::Halt;
 
@@ -364,6 +364,34 @@ pub fn fetch(
     )))
 }
 
+
+/// Creates a unique sibling for an adopted model, without following an
+/// attacker-planted symlink at a predictable `.chosen` path.
+fn create_adoption_temp(partial: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    for _ in 0..128 {
+        let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+        let name = format!(
+            ".model-adopt-{}-{sequence}.tmp",
+            std::process::id()
+        );
+        let path = partial.with_file_name(name);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(file) => return Ok((path, file)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "could not reserve a unique model-adoption temporary",
+    ))
+}
+
 /// Installs the person's own copy of `file` as if it had been downloaded:
 /// copied into `partial` by way of a file of its own, hashed as it is
 /// copied, and kept only if the hash is the table's. A download half done
@@ -387,9 +415,8 @@ fn adopt(
     let mut source = std::fs::File::open(chosen)
         .map_err(|error| format!("could not read {}: {error}", chosen.display()))?;
     let total = source.metadata().map(|meta| meta.len()).unwrap_or(0);
-    let copy = partial.with_extension("chosen");
-    let mut out = std::fs::File::create(&copy)
-        .map_err(|error| format!("could not write {}: {error}", copy.display()))?;
+    let (copy, mut out) = create_adoption_temp(partial)
+        .map_err(|error| format!("could not write {}: {error}", partial.display()))?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; 1024 * 1024];
     let mut copied = 0u64;
@@ -757,6 +784,37 @@ fn hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn adopting_a_model_does_not_follow_the_predictable_chosen_symlink() {
+        use sha2::{Digest, Sha256};
+        use std::os::unix::fs::symlink;
+
+        let folder = tempfile::tempdir().expect("download folder");
+        let outside = tempfile::tempdir().expect("outside folder");
+        let chosen = folder.path().join("user-model.bin");
+        let partial = folder.path().join("model.bin.part");
+        let victim = outside.path().join("important.bin");
+        let bytes = b"verified model bytes";
+        std::fs::write(&chosen, bytes).expect("chosen model");
+        std::fs::write(&victim, b"keep these bytes").expect("victim");
+        symlink(&victim, partial.with_extension("chosen")).expect("planted symlink");
+
+        let digest = hex(&Sha256::digest(bytes));
+        let cancel = AtomicBool::new(false);
+        adopt(&chosen, "model.bin", &partial, &digest, &cancel, &mut |_, _| {})
+            .expect("adoption succeeds using a fresh temporary");
+
+        assert_eq!(std::fs::read(&victim).expect("victim remains"), b"keep these bytes");
+        assert_eq!(std::fs::read(&partial).expect("adopted model"), bytes);
+        assert!(
+            std::fs::symlink_metadata(partial.with_extension("chosen"))
+                .expect("planted path remains")
+                .file_type()
+                .is_symlink()
+        );
+    }
 
     #[cfg(unix)]
     #[test]

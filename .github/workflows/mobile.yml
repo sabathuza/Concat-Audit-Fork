@@ -43,6 +43,10 @@ name: Build for phones
 # does not start is never published; what the smokes leave behind (logs,
 # screenshots) is uploaded under smoke-*, a name the release does not
 # pick up.
+# Every workflow starts read-only; publishing jobs opt into write explicitly.
+permissions:
+  contents: read
+
 on:
   workflow_call:
     inputs:

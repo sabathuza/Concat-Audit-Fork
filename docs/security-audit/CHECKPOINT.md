@@ -1102,3 +1102,18 @@ The tests have not been run. This is a source-level fix only. It intentionally d
 - MCP empty-root regression test now also calls the actual writable() boundary with a path outside the current directory and asserts refusal, rather than only asserting the normalized root vector. Commit: d26993bc4af5cf8bfb68436b6e717cd9fa613cf9.
 - Shader constant-exit tests now cover `break if 1 == 2` as well as ordinary `if (1 == 2)` and a named constant comparison. Commit: 1db1604e87c6a9d9d86720bba8fb2c33ebf4e374.
 - These tests are committed but not run. Latest verified docs commit: e5a9b3591c3540176a76a11619472dd85705475e. Latest source/docs fetches were verified against main; the GitHub Actions API still reported no runs/status for the latest main commit.
+
+### Android Auto Backup review — exact release and fork
+
+Revalidated the base manifest and storage paths for upstream tag v0.2.14 and current fork/main:
+
+- The base manifest omits `android:allowBackup`, `android:fullBackupContent`, and `android:dataExtractionRules`; no backup-rule XML file exists at the standard `res/xml` paths inspected. The merged manifest was not built, so a library/flavor override remains possible.
+- `ConcatApplication.projectsDir` uses `getExternalFilesDir(null)/Concat` (fallback `filesDir/Concat`); `mediaDir` uses `filesDir/media`.
+- Android's official Auto Backup documentation states that `allowBackup` defaults to true and, by default, includes internal files and app-specific external files when device backup is enabled. The 25 MB per-app quota limits the amount, not the fact that these paths are in the default include set.
+- Classification remains ANDROID-BACKUP-001: confirmed default-backup scope from source, but policy/retention decision rather than unauthorized access or app-controlled exfiltration. No runtime backup or restore was performed.
+
+Official references:
+- https://developer.android.com/identity/data/autobackup
+- https://developer.android.com/identity/data/autobackup#EnableDisableBackup
+
+No manifest change was made because whether user projects should be backed up is a product/privacy policy choice. A safer design would explicitly define cloud-backup and device-transfer rules separately, preserving user project backups only if intended while excluding transient imported media, logs, caches and credentials.

@@ -315,6 +315,9 @@ impl Server {
         } else {
             config.roots.clone()
         };
+        if roots.is_empty() {
+            return Err("no safe write root is available; configure Config::roots".to_owned());
+        }
         let confined = roots.clone();
         let (hub, dispatcher, stopper) = Hub::start(move |events| {
             let mut api = make(events)?;

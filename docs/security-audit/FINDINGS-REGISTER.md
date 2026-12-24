@@ -313,3 +313,13 @@ ENHANCE-OUTPUT follow-up: commit `b3ab0a6ceaba6d78142371268e6024ba37212b00` rele
 
 
 PLAYBACK PCM follow-up: commit `ddea75f887c874e5d9d44116ca5209a72d74ef2d` makes temporary reservation return `std::io::Result`, so collision handling relies on `ErrorKind::AlreadyExists` rather than parsing OS error text. Latest `playback.rs` blob: `1c1cabf8bc95396fb6b444bfa85f3d509d794908`. Not executed.
+
+
+## STABILIZE-MOTION-CACHE-SYMLINK-001 — motion cache read/write redirection
+
+- **Status:** confirmed source-level finding in upstream v0.2.14 and fork before remediation; fork source and regression tests committed, not executed.
+- **Evidence:** upstream `jub0t/Concat@v0.2.14`, `src/crates/concat-vision/src/stabilize/store.rs`, blob `768a28f06c1dd9472b43c17e2aca0cc454fa5ecd`; fork pre-patch blob was identical.
+- **Cause:** `Motion::read()` used `metadata()` and `read_to_string()` on a predictable `motion` path, following linked directories/files. `Motion::write()` used `create_dir_all()` and `std::fs::write()` on predictable `motion.part`, following a planted partial symlink before renaming it into place. Motion stores live under project `cache/stabilize`.
+- **Impact / preconditions:** a local actor able to modify project cache entries and trigger stabilization could redirect motion-cache writes or cause the app to read external motion data. Not remote unauthenticated.
+- **Fork remediation:** commit `69596f59350315ab8d9b17d6ba27979ccc455b85` validates the project cache chain, rejects linked/non-regular motion files, and uses exclusive creation for the partial file before writing. Commit `2b85ef980961549f2a18d56fc15c25240c557540` adds Unix regression tests for a linked cache root and linked partial file. Latest `store.rs` blob: `1776f9b7484f1d10d5f43ffe40f79a789a246f9a`.
+- **Limitations:** path-based validation is not descriptor-relative and concurrent replacement remains possible. Parent project root is assumed to be the user-selected project folder. Tests/build/format/runtime have not been run.

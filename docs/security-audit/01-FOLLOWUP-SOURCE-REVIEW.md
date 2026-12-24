@@ -662,3 +662,10 @@ Fork commits: `69596f59350315ab8d9b17d6ba27979ccc455b85` validates cache compone
 
 
 REVERSE follow-up: `5405a2f9ad76c8d71a4c361ed6b5f8491529e8be` moves mux-output reservation before the audio mix and drops the reservation when the mux writer is invoked, keeping the media error type unchanged. Latest `reverse.rs` blob `12fbf6e3f61df41ed11d99343d7d24c221ffc255`. Tests/build/runtime not run.
+
+
+## 49. ACCOUNT-TOKEN-SYMLINK-READ-001 — account credential load path
+
+Fork source review found `Store::File::load()` reading the configured token path with `read_to_string()` without rejecting a final-component symlink. The save path already used the exclusive private-write helper, but the load path could treat another readable local file as a credential and send it on a later authenticated request. Upstream v0.2.14 provenance was not established in this pass because the same `account.rs` path was not present upstream and no equivalent module was located.
+
+Fork remediation: `3e3f9f57111ec4f1650f088e73ef03ae62bd89c1` rejects linked/non-regular token entries and Windows reparse points; adds Unix regression test for a symlinked token file. Latest `account.rs` blob `50803fdd403cd5a7ad58d18a15a8435f409dbec1`. Source/test definitions only; parent config symlinks and concurrent replacement remain limitations; tests/build/runtime not run.

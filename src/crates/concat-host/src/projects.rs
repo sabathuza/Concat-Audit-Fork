@@ -136,8 +136,9 @@ fn now_millis() -> u64 {
 
 /// Creates the project folder and writes its manifest.
 ///
-/// Refuses to touch a folder that already holds a manifest. Overwriting
-/// someone's edit because they reused a name is not a recoverable mistake.
+/// Refuses to touch any existing destination folder, even one without a
+/// manifest: it may contain unrelated files or planted symlinks. Overwriting
+/// someone's data because they reused a name is not a recoverable mistake.
 pub fn create(
     location: &str,
     name: &str,

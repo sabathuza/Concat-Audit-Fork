@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <!-- Imported source media is device-local; keep it out of cloud backup. -->
+        <exclude domain="file" path="media/" />
+    </cloud-backup>
+    <device-transfer>
+        <!-- Do not migrate imported source media to another device. -->
+        <exclude domain="file" path="media/" />
+    </device-transfer>
+</data-extraction-rules>

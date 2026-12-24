@@ -98,6 +98,35 @@ pub fn templates_dir(config: &Path) -> PathBuf {
     config.join("templates")
 }
 
+/// Whether the templates library's final component is a real directory.
+fn is_real_template_library(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes() & 0x400 != 0 {
+            return false;
+        }
+    }
+    true
+}
+
+/// Creates the templates library, refusing a linked or non-directory root.
+fn ensure_template_library(path: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(path)
+        .map_err(|error| format!("could not create {}: {error}", path.display()))?;
+    if is_real_template_library(path) {
+        Ok(())
+    } else {
+        Err(format!("refusing linked or non-directory template library {}", path.display()))
+    }
+}
+
 /// Packs the given document into a new template bundle, in `frame`.
 ///
 /// `project_path` is where the document's media paths currently resolve; it
@@ -111,8 +140,7 @@ pub fn save(
     name: &str,
 ) -> Result<TemplateInfo, String> {
     let library = templates_dir(config);
-    std::fs::create_dir_all(&library)
-        .map_err(|error| format!("could not create {}: {error}", library.display()))?;
+    ensure_template_library(&library)?;
     let root = library.join(projects::folder_name(name));
     // Reserve the bundle root atomically. Checking only template.json with
     // Path::exists() misses dangling symlinks and permits a pre-existing
@@ -211,7 +239,11 @@ fn bundle_file(assets: &Path, id: &str, source: &str) -> Result<String, String> 
 /// A folder that does not parse is skipped rather than sinking the whole
 /// gallery - the same grace the recents list extends to vanished projects.
 pub fn list(config: &Path) -> Vec<TemplateInfo> {
-    let Ok(entries) = std::fs::read_dir(templates_dir(config)) else {
+    let library = templates_dir(config);
+    if !is_real_template_library(&library) {
+        return Vec::new();
+    }
+    let Ok(entries) = std::fs::read_dir(&library) else {
         return Vec::new();
     };
     let mut templates: Vec<TemplateInfo> = entries
@@ -468,6 +500,9 @@ fn copy_assets(from: &Path, to: &Path) -> Result<(), String> {
 pub fn delete(config: &Path, path: &str) -> Result<(), String> {
     let target = PathBuf::from(path);
     let library = templates_dir(config);
+    if !is_real_template_library(&library) {
+        return Err(format!("{path} is not a template"));
+    }
     let (Ok(target), Ok(library)) = (target.canonicalize(), library.canonicalize()) else {
         return Err(format!("{path} is not a template"));
     };
@@ -714,4 +749,25 @@ mod tests {
         let clip = opened.items.get(clip).expect("there");
         assert_eq!(clip.start, at(0.0));
     }
+    #[cfg(unix)]
+    #[test]
+    fn template_operations_refuse_a_symlinked_library_root() {
+        use std::os::unix::fs::symlink;
+
+        let scratch = tempfile::tempdir().expect("scratch");
+        let config = scratch.path().join("config");
+        std::fs::create_dir_all(&config).expect("config");
+        let outside = scratch.path().join("outside");
+        std::fs::create_dir_all(&outside).expect("outside");
+        let victim = outside.join("sentinel");
+        std::fs::write(&victim, b"outside").expect("victim");
+        symlink(&outside, templates_dir(&config)).expect("library symlink");
+
+        assert!(save(&config, &template_document().0, &hd(), "", "Redirect").is_err());
+        assert!(list(&config).is_empty(), "listing refuses linked library");
+        assert!(delete(&config, victim.to_str().expect("path")).is_err());
+        assert_eq!(std::fs::read(&victim).expect("victim remains"), b"outside");
+    }
+
+
 }

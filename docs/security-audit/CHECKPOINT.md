@@ -1382,3 +1382,13 @@ A review of the new exclusive-copy path found a cleanup edge case: if `create_ne
 
 
 TITLE-CACHE test follow-up: corrected regression test commit `0193fd6b2aef9f593df856724111a729dbf88e41`; latest `titles.rs` blob `8a7bc8cbdf7569b6e71416b16032b028a866f2bb`. It now directly checks that the symlinked `data/titles` root is rejected and not swept. Still unexecuted.
+
+## Checkpoint — 2026-12-24 — TEMPLATE-LIBRARY-SYMLINK-001
+
+- **Status:** `K:38-1-0-1-0` — confirmed source finding and patch/test committed; verification pending.
+- **Finding:** a symlink at `config/templates` could redirect normal template save/list/delete operations to an external directory. Present in upstream v0.2.14 and fork pre-patch.
+- **Evidence:** upstream blob `c981f9538a191b97034639aa67edc791b018ebf9`; fork pre-patch blob `5ffa12b551ee332496ae65c36ae0fff92b542a7e`.
+- **Patch:** commits `26dada310d222c71998d1c4ce318d353dc20e78e`, `8a57be5ce6bdeead599201eba1dcf6c7017f434c`; current source blob `bf8e6afb3b42e6b3878085cfe283c3bce8b9ed87`.
+- **Completed:** final-component real-directory/reparse-point validation added to save/list/delete; Unix regression test added and fixture corrected.
+- **Not completed:** test/build/clippy/fmt/runtime execution; parent-component and concurrent-race hardening.
+- **Next:** continue reviewing cache roots and partial-output files in remaining host modules; obtain Rust/Android build environment for verification.

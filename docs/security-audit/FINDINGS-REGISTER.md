@@ -58,7 +58,7 @@ Two test-only commits were added to current fork/main:
 - d9b89e394060a505426817a17af34ee98b3256aa — API regression tests for outside-root project open, save, and close-with-save.
 - dcaf71f6d8dfcd9c5e54c5864d9b2a1c31c5131f — shader regression tests for unreachable conditional break, constant-false break if, and switch-local break.
 
-These tests are **not yet run** and do not resolve the findings. No production code changed. Expected test failures should be confirmed in a Rust environment before patching; test syntax/compatibility also remains to be verified.
+These tests are **not yet run** and do not resolve the findings. Production source fixes were subsequently committed for MCP root enforcement, default-root fail-closed behavior, and Android partial-copy cleanup; see the remediation sections below. Shader validation remains only partially hardened, with dynamic conditional exits unresolved. Test syntax/compatibility and all source changes still require CI execution.
 
 ## Android media-import update (2026-12-24)
 

@@ -86,12 +86,7 @@ impl ProjectLock {
         let could_not =
             |error: &dyn std::fmt::Display| LockError::Io(format!("{}: {error}", path.display()));
         for attempt in 1..=ATTEMPTS {
-            let opened = OpenOptions::new()
-                .read(true)
-                .write(true)
-                .create(true)
-                .truncate(false)
-                .open(&path);
+            let opened = open_lock_file(&path);
             let mut file = match opened {
                 Ok(file) => file,
                 // On Windows a file being removed cannot be opened until
@@ -228,6 +223,43 @@ fn owner_in(file: &mut File) -> Owner {
     }
 }
 
+/// Opens the lock without following a final-component symlink/reparse
+/// point. The lock is written in place, so following a link supplied by a
+/// project folder could truncate an arbitrary file outside that folder.
+fn open_lock_file(path: &Path) -> std::io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+
+    let file = options.open(path)?;
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        if file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "the project lock path is a reparse point",
+            ));
+        }
+    }
+
+    Ok(file)
+}
+
 /// Whether `path` is still the file `file` has open.
 #[cfg(unix)]
 fn same_file(file: &File, path: &Path) -> bool {
@@ -261,6 +293,34 @@ mod tests {
         assert!(!scratch.path().join(FILE).exists(), "the file goes with it");
         let again = ProjectLock::acquire(scratch.path(), "api").expect("free again");
         drop(again);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_at_the_lock_path_is_refused_without_touching_its_target() {
+        use std::os::unix::fs::symlink;
+
+        let folder = tempfile::tempdir().expect("project folder");
+        let outside = tempfile::tempdir().expect("outside folder");
+        let victim = outside.path().join("important.txt");
+        std::fs::write(&victim, b"keep this content").expect("victim");
+        let lock_path = folder.path().join(FILE);
+        symlink(&victim, &lock_path).expect("plant lock symlink");
+
+        assert!(
+            ProjectLock::acquire(folder.path(), "api").is_err(),
+            "a project lock must never follow a symlink"
+        );
+        assert_eq!(
+            std::fs::read(&victim).expect("victim remains"),
+            b"keep this content"
+        );
+        assert!(
+            std::fs::symlink_metadata(&lock_path)
+                .expect("link remains")
+                .file_type()
+                .is_symlink()
+        );
     }
 
     #[test]

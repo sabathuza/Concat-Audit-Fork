@@ -54,7 +54,8 @@ pub fn carry(root: &Path, used: &BTreeSet<&str>, catalogue: &Catalogue) -> Carri
     // A project can be copied from elsewhere, so never follow an effects/
     // symlink into another directory while carrying or pruning packages.
     match real_directory(&kept) {
-        Ok(true) | Err(ref error) if error.kind() == io::ErrorKind::NotFound => {}
+        Ok(true) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Ok(false) => {
             log::warn!("project: refusing to carry effects through non-directory {}", kept.display());
             return carried;

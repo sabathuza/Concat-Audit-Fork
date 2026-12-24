@@ -2108,3 +2108,30 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 - Android: the app's FFmpeg build does not explicitly disable network support, but the normal Android import pickers constrain selected MIME categories (visual media and audio). A normal UI path for importing a playlist that triggers nested network access has not been established. Keep Android reachability **unverified**, not confirmed.
 - The direct probe path also lacks an explicit wrapper-level time/resource bound in the reviewed call. This supports the existing import/probe resource-exhaustion hardening recommendation; it does not prove a hang or crash.
 - Validation limits: no Android or Windows runtime test, no listener observation, no private-network test, no FFmpeg binary configuration extraction, no build, and no patch were performed.
+
+
+
+## Follow-up — Android media import and SVG resolver boundary (2026-12-24 WIB)
+
+### Android import copy and FFmpeg handoff
+- Re-fetched `android-native/app/src/main/java/app/concat/editor/ui/editor/MediaImport.kt` (blob `a6b0320ab1dee908befc832c1743cdf4a21d49e4`) and the relevant `EditorViewModel.kt` import flow.
+- `copyToMediaDirectory()` streams the picked ContentResolver input into a unique app-private temporary file in 1 MiB chunks and checks coroutine cancellation between reads. It deletes the newly created partial file if copying fails or is cancelled. `withFileCleanupOnFailure()` also removes the copied file if the subsequent import action fails.
+- The import loop adopts files one at a time through `api.import(path, copied.absolutePath)`. A later failure in a multi-file batch does not visibly roll back earlier imports already accepted by the engine; this is a transactional/cleanup question, not yet a confirmed orphan or data-loss defect. Existing project/media cleanup and engine adoption semantics need tracing before classification.
+- No per-file byte ceiling, aggregate batch quota, free-space preflight, or copy deadline is visible in the copy helper. This corroborates the previously recorded user-mediated local storage-exhaustion hardening candidate; it does not establish a remote attacker path or a reproduced exhaustion event.
+- Android FFmpeg build script `src/scripts/ffmpeg-mobile.sh` (blob `4ac23b9a46df8827d0f299a00fcbdcebf8c8a967`) does not pass `--disable-network`, `--disable-protocols`, or a protocol allowlist. However, Android's normal picker URI is first copied to an app-private filesystem path before `api.import`; no direct URL/remote Content URI handoff was found in this flow. Whether an imported playlist/container can trigger nested protocol access remains unverified because picker MIME filtering, FFmpeg demuxer/protocol support, and runtime behavior have not been tested together.
+- No Android runtime/emulator test, oversized/slow provider fixture, multi-file failure fixture, FFmpeg configuration extraction, build, or patch was performed.
+
+### SVG local-resource resolver — Android impact qualification
+- Re-fetched `src/crates/concat-media/src/svg.rs` (blob `b128fce00080b226db8928f4f1cfd00701da5e98`). Concat passes the selected SVG's parent directory as `resvg::usvg::Options.resources_dir` and otherwise uses default options. The wrapper itself does not canonicalize/contain image hrefs or reject absolute/parent-traversal paths.
+- Existing tests positively cover a legitimate sibling image, but do not cover absolute paths, `../` traversal, or symlink escape. This remains the previously documented `MEDIA-SVG-LOCAL-READ-001`: source-level local image-file read through an SVG selected by the user; pixel disclosure through preview/export has not been reproduced.
+- Android's normal import copies the SVG into app-private media storage before the engine opens it. This means relative sibling assets from the original picker location are not necessarily copied alongside it; the Android-specific reachability and practical impact of absolute/traversal references are not established. Do not overstate this as arbitrary file read, network exfiltration, or a confirmed Android exploit.
+- Recommended next review: inspect the exact locked resvg/usvg resolver implementation used by this fork, then add resolver tests for sibling success, parent traversal, absolute paths, and symlink escape. Verify output pixels only with benign fixtures in an isolated test directory. A secure fix should preserve supported relative asset workflows while constraining resolved targets to an explicitly trusted resource root.
+
+### Updated next queue (Android/Windows scope)
+1. Android: test/implement bounded per-file and aggregate import copying; inspect batch adoption/rollback and media cleanup.
+2. Android: verify the exact SVG resolver dependency version and build containment tests; establish Android-specific reachable paths without assuming desktop filesystem behavior.
+3. Android: inspect FFmpeg build configuration and import MIME/document-picker constraints; do not classify remote-resource access as confirmed without a controlled benign fixture.
+4. Windows: retain the controlled loopback-listener FFmpeg playlist test and SVG fixture test as runtime validation items; no private-network probing.
+5. Windows: batch import limits and updater package-size cap remain lower-priority hardening candidates.
+
+- No application code was changed in this follow-up. No build, test suite, device/emulator test, or Windows runtime test was run. This checkpoint records static source review only.

@@ -310,3 +310,47 @@ This correction supersedes any implication that current-main `account.rs`/`packs
 4. Continue full network call-site inventory and correlate with VirusTotal traffic.
 5. Review shader validation/resource limits and Android URI lifecycle.
 6. Implement HTTPS-only change only after writing tests and checking all compatibility expectations; run relevant cargo tests before commit.
+
+
+## Additional review — 2026-12-24 13:35 WIB
+
+### Automation JSON-RPC listener defaults
+- File reviewed: `src/crates/concat-server/src/lib.rs` (blob `859757949341a38e76a515a9095bdec4626a9f77`).
+- `Config` derives `Default`; both `json` TCP address and Unix `socket` are `Option` fields and default to `None`. The server only calls `TcpListener::bind` when a caller explicitly supplies `config.json`.
+- Therefore, constructing the server with default configuration does not open a TCP listener. This materially narrows the earlier conditional network exposure concern.
+- If a caller explicitly supplies a non-loopback address, the server allows it and provides `is_exposed(address)` for a front end to warn. Source documentation states there is no encryption; such a deployment must be protected by a TLS tunnel/proxy and trusted network controls.
+- The server's built-in token authentication still applies. A token does not encrypt traffic.
+- Remaining: trace all UI/desktop call sites that populate `Config.json` and check whether user-facing confirmation is required before binding off-loopback.
+
+### Shader package resource bounds
+- File reviewed: `src/crates/concat-effects/src/manifest.rs` (blob `337c6ea53aed461435784f2b85aa3d4daa4b9670`) and `src/crates/concat-effects/src/shader.rs`.
+- Confirmed manifest limits include at most 8 intermediate passes, pass picture shrink capped at 64x per dimension, and at most 8 curve points.
+- These are useful bounds on package-declared intermediate images and parameters, but do not establish a complete GPU execution budget. Shader instruction count, dynamic loop cost, driver behavior, memory pressure, and device-loss recovery still need runtime/compiler-path review.
+- No confirmed native-code execution or shader escape was found in this pass. Treat effect WGSL as code executed by the GPU stack and install only packs from trusted publishers.
+
+### Network routing and proxy fallback
+- File reviewed: `src/crates/concat-host/src/net.rs` (blob `6fbbfe4ae6e8cc65167fedc60e60ef20617e959d`).
+- Confirmed: if a configured proxy fails for a non-HTTP-status error, Concat retries the request directly. A received HTTP status is not retried directly.
+- Privacy/security implication: proxy-only egress policies are not enforced by this fallback. A user or organization requiring all traffic to pass through a proxy should disable direct fallback or enforce egress restrictions at the OS/network layer.
+- This behavior is documented in source and is not a vulnerability by itself. It can matter for enterprise policy, privacy expectations, and inspection controls.
+
+### Hub constructor scope
+- `Hub::new()` accepts `CONCAT_HUB` values beginning with HTTP or HTTPS; default is the official HTTPS Hub.
+- `Hub::at(base)` stores the supplied base string without scheme validation. In the reviewed file, test helpers use this constructor for a local HTTP test server. No production call-site inventory was completed, so do not classify this public constructor alone as an exploitable vulnerability.
+- Hardened production design should validate allowed schemes at the point a Hub is constructed for real use, while preserving explicit local HTTP only in test-only helpers if required.
+
+## Updated finding register
+- CFG-NET-001 — Confirmed conditional risk: production Hub configuration can use HTTP; authenticated requests attach Bearer tokens. Default Hub remains HTTPS.
+- MCP-EXPOSE-001 — Refined: default `concat_server::Config` opens no TCP listener; a listener exists only when a caller supplies `json: Some(address)`. Explicit non-loopback binding is plaintext and must be protected.
+- NET-PROXY-001 — Confirmed behavior / policy consideration: proxy failure can cause direct retry, potentially bypassing proxy-only egress policy.
+- SHADER-RESOURCE-001 — Open review item: manifest limits passes (8), shrink (64x), and curve points (8), but full GPU resource/instruction budget is not yet proven.
+- NET-REDIR-001 — Open: redirect behavior and Authorization handling in locked ureq 2.12.1 remain unverified.
+
+## Next queue
+1. Trace all production `concat_server::Config` construction sites and UI controls for non-loopback bind.
+2. Inventory production `Hub::at` call sites and implement HTTPS validation only after tests cover intended local/test use.
+3. Confirm ureq 2.12.1 redirect behavior from locked crate source or targeted test.
+4. Review shader validation for loop/recursion/instruction restrictions and GPU device-loss handling.
+5. Inspect Android URI persistence and FileProvider exposure end to end.
+6. Map VirusTotal DNS/SNI/HTTP evidence to concrete source request paths.
+7. Add least-privilege `permissions:` to CI/mobile workflows in a separate patch after confirming required artifact/cache permissions.

@@ -162,3 +162,60 @@ This correction supersedes any implication that current-main `account.rs`/`packs
 - `.github/workflows/ci.yml` has push, pull_request, workflow_dispatch, and workflow_call triggers and does not declare an explicit top-level `permissions:` block in the reviewed opening section. Repository/org Actions defaults determine the actual token scope; this pass did not inspect those settings. Recommended hardening is an explicit least-privilege `permissions: contents: read` (and only add other scopes to the specific jobs that need them).
 - `.github/workflows/release.yml` gates release creation on tag syntax/version match, CI on the exact tag, build jobs, and mobile jobs. Its publishing job explicitly scopes `contents: write`, creates a draft release, and requires human publication. Actions are pinned to full commit SHAs in the inspected workflow.
 - The release workflow comments state that bundles are launched/smoke-tested before upload; actual successful run logs for the exact v0.2.14 release were not checked in this pass. Treat that as workflow design, not proof of that run's success.
+
+## Additional review — 2026-12-24 (WIB)
+
+### Signed effect-library index and package validation
+- Files reviewed:
+  - src/crates/concat-host/src/packs/index.rs (blob 30312d687ffb1a9ad765ae99c509c54ba9e7dad3)
+  - src/crates/concat-host/src/packs.rs (blob 7b2c41c562e41e73919edb6bb73e4a1fd5e8b9ef)
+- Confirmed controls:
+  - Compiled-in Ed25519 root public key validates the working-key document; the working key validates the pack index. Context strings separate key and index signatures.
+  - Pack document is accepted only when its SHA-256 and byte length match the signed index.
+  - Per-file SHA-256 is checked; package count, file count, file size, package size, and total pack size are bounded.
+  - Package IDs and file names are constrained; traversal-like IDs/paths, separators, .., unsupported extensions, and Windows device names are rejected.
+  - Manifest parses and its effect ID must match the package ID.
+  - Staged write then rename avoids exposing a partially written package.
+  - Tests cover invalid signatures, modified payload, unsupported package needs, path traversal, hash mismatch, and rollback/withdrawal cases.
+- Remaining limitations / review notes:
+  - This validates package integrity and format, not whether shader logic is safe or benign. Shader trial is not a substitute for a sandbox review.
+  - issued in the signed index is parsed but not checked in the inspected verifier/consumer path; expiry and serial are used. Assess whether this is a protocol-design requirement before treating it as a defect.
+  - Serial rollback checks reject lower serials, but equal serials are accepted. This is not currently classified as exploitable because both envelopes still require valid publisher signatures; assess publisher-side serial uniqueness policy.
+  - Pack URLs are taken from the signed index and constrained to HTTPS except when the configured Hub is HTTP. HTTPS-only Hub enforcement is useful defense in depth.
+- Assessment: no confirmed path traversal or unsigned-pack acceptance found in these reviewed files.
+
+### Local JSON-RPC server and MCP transport
+- Files reviewed:
+  - src/crates/concat-server/src/lib.rs (blob 859757949341a38e76a515a9095bdec4626a9f77)
+  - src/crates/concat-server/src/discovery.rs (blob aba0c6abf1d9a954f7befd2d6e1dfdfd931d30d4)
+  - src/crates/concat-server/src/json.rs
+  - src/crates/concat-server/src/token.rs
+  - src/crates/concat-server/src/throttle.rs
+  - src/crates/concat-mcp/src/protocol.rs
+- Confirmed controls in source:
+  - Server mints a 128-bit random token if none is configured; chosen tokens are checked for minimum strength.
+  - Every TCP connection must authenticate before API calls, including loopback.
+  - Auth comparison is constant-time; invalid attempts are throttled.
+  - Connection/pending counts, auth time, line sizes, output queues, and write timeouts are bounded.
+  - API writes are confined to configured roots; empty roots resolve to the user's home directory.
+  - Non-loopback binds are explicitly considered exposed; source documentation warns there is no transport encryption.
+  - Discovery file includes the token, uses mode 0600 on Unix, and is removed on server stop.
+  - MCP request processing is sequential; input line limit is 16 MiB; early cancellation records are capped.
+- Security configuration risk (confirmed, conditional): the server allows binding to non-loopback addresses and uses plaintext TCP. If deliberately bound beyond loopback without a TLS-protecting proxy/tunnel, credentials and project/API traffic are not encrypted in transit. This is a deployment/configuration risk, not evidence of a remote vulnerability in the default loopback configuration.
+- Additional question: inspect all launch/configuration call sites and defaults to determine whether any normal UI/CLI flow exposes the server by default. Not established yet.
+- Discovery file permissions are explicitly enforced on Unix. Windows relies on config-folder per-user permissions; verify directory ACL assumptions separately.
+
+### CI / supply-chain observations
+- .github/workflows/ci.yml pins third-party Actions to full commit SHAs and runs formatting, locale/model consistency checks, Clippy, workspace tests, corpus tests, and doctests.
+- .github/workflows/mobile.yml pins Actions to commit SHAs, builds ARM64 and x86_64, and smoke-tests the x86_64 build on API 30 and 35 emulators. The workflow comments explicitly state the shipping ARM64 APK is not directly smoke-tested on those x86_64 emulators.
+- scripts/ci/deps.lock pins downloaded prebuilt archives with SHA-256. This verifies downloaded bytes against the repository lockfile, not the upstream publisher's signature or independent provenance.
+- .github/dependabot.yml covers GitHub Actions and Cargo; prebuilt dependencies in scripts/ci/deps.lock and Rust toolchain need manual updates.
+- No explicit vulnerability scanner was observed in the reviewed ci.yml; this is limited to that workflow, not a claim about every workflow or external GitHub security feature.
+
+## Updated next queue
+1. Inspect actual launch/config call sites for TCP server bind defaults and MCP mode.
+2. Review the complete shader/effect execution path for sandboxing and resource limits.
+3. Inspect network client redirect/proxy behavior and account credential-store implementation.
+4. Verify GitHub Actions workflow permissions (top-level and job-level), release trigger/tag protections, and secret exposure boundaries.
+5. Determine whether release v0.2.14 CI run and ARM64 signing correspond to the APK fingerprint supplied by the user.
+6. Validate and test HTTPS-only Hub patch; do not apply until exact source/test context is checked.

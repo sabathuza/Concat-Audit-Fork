@@ -1837,3 +1837,32 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 ### Tests / build / status
 - Source review only. No FFmpeg build, protocol test, malicious media import, SVG stress test, backup/restore test, Android build, or device/emulator test was run.
 - No source patch was made. Findings above remain candidates/hardening observations unless explicitly classified otherwise.
+
+
+## Follow-up — SVG external-image path resolution (2026-12-24 WIB)
+
+### Dependency version and upstream source verification
+- `src/Cargo.lock` pins `usvg 0.48.1` (checksum `977d0a4abdef933f424a99fe09f95576e089b90aebc6f016a3bc813762493e91`); `concat-media/Cargo.toml` requests `resvg = "0.48"`.
+- Verified the exact upstream `linebender/resvg` tag `v0.48.1` source:
+  - `crates/usvg/src/parser/image.rs`: default string resolver describes local-file loading as enabled by default, resolves the href, checks `path.exists()`, calls `std::fs::read(&path)`, then accepts PNG/JPEG/GIF/WebP/SVG image data.
+  - `crates/usvg/src/parser/options.rs`: `get_abs_path()` returns `resources_dir.join(rel_path)`; an absolute path can replace the base path under standard PathBuf join semantics, and `..` components are not constrained here.
+  - `crates/usvg/src/parser/mod.rs`: explicitly documents that usvg performs no network requests; nested SVG references ignore external string paths.
+- Concat's `src/crates/concat-media/src/svg.rs` sets `resources_dir` to the parent folder of the source SVG and uses `Options::default()`, retaining the default file resolver. This confirms local external-image file reads are possible at the dependency API level; it does not imply HTTP/URL fetches through usvg.
+
+### Updated security assessment
+- New issue ID: `MEDIA-SVG-LOCAL-READ-001`.
+- Classification: **LOCAL FILE-INCLUSION / INFORMATION-DISCLOSURE CANDIDATE, USER-MEDIATED; ANDROID REACHABILITY UNCONFIRMED**.
+- A crafted SVG can reference an absolute local image path or a relative path escaping the SVG folder. If Concat can access that file and it is recognized as PNG/JPEG/GIF/WebP/SVG, the resolver reads it into the SVG tree and the renderer can incorporate it into the generated PNG. This could disclose the contents of local image files through preview/export when a user opens an attacker-supplied SVG.
+- This is not arbitrary byte exfiltration: the resolver only accepts recognized image formats, and no network request is made by usvg. The realistic impact is limited to image content that the Concat process can read.
+- Android UI uses `PickMultipleVisualMedia(ImageAndVideo)` for ordinary visual imports; SVG exposure in the Android system Photo Picker is not established. The media crate is shared with desktop builds, where file-path based SVG import is more likely reachable. Do not claim this is exploitable on Android until a supported Android import route is demonstrated.
+- Existing SVG tests verify a legitimate relative sibling image is rendered, but do not test absolute paths, `..` traversal, symlink escapes, or rejection of out-of-directory resources.
+- No exploit PoC, malicious SVG, local file disclosure, Android picker test, or rendered output demonstrating disclosure was run. Therefore this remains a confirmed unsafe resolver behavior in the dependency configuration, but a candidate application-level vulnerability pending end-to-end reachability/impact validation.
+
+### Recommended remediation
+- Replace the default `ImageHrefResolver` string handler with a custom resolver that only permits canonicalized image paths strictly below the canonical SVG resource directory; reject absolute paths and traversal. Canonicalization must account for symlinks and race conditions; a lexical `starts_with` check is insufficient.
+- If compatibility requires external placed images, provide an explicit import-time allowlist/copy policy that imports approved sibling assets into a controlled project media directory, rather than allowing arbitrary process-readable paths.
+- Add tests for sibling image success, `../` traversal rejection, absolute path rejection, symlink escape rejection, nested SVG external references, and valid data URLs.
+- Do not silently disable all placed images without checking product compatibility: the existing `a_picture_named_beside_the_svg_is_drawn` test establishes that sibling-image support is intentional.
+
+### FFmpeg protocol note
+- Upstream usvg v0.48.1 explicitly says it does not perform network requests for SVG image hrefs. This closes the SVG-based HTTP-fetch hypothesis only; it does not settle the separate FFmpeg demuxer/protocol candidate in `ANDROID-MEDIA-FFMPEG-NET-001`.

@@ -1039,3 +1039,17 @@ Exact upstream v0.2.14 workflow files were fetched from the tag and compared wit
 - The exact v0.2.14 terms workflow is blob `1f472af2bf9633b9a9891f5d31b0a50d2247cfcc`, identical to the fork/main workflow. It invokes contributor-assistant/github-action at pinned commit `ca4a40a7d1004f18d9960b404b97e5f30a505a08`. The executed `dist/index.js` blob `00fffc311fbc3026bda4126528fa92f39264adf6` fetches only `commits(first: 100)`, despite requesting `hasNextPage/endCursor`, and never paginates. The separate signed-off job paginates commits but checks only DCO trailers. This leaves CLA confirmations unchecked for contributors appearing only after page one. Recorded as CI-CLA-PAGINATION-001.
 
 No workflow patch was made for CLA pagination. Actions API returned zero runs for branch main at check time, so no CI or test result has been verified.
+
+### Session checkpoint — extended review (2026-12-24 WIB)
+
+Work completed in this pass:
+1. Re-read the fork's MCP API guards and enumerated all seven `self.writable(...)` call sites: create, open, save, template instantiate, export output, preview-frame output, and cover output. Project open/save guards are present in fork/main. The project create name is normalized by `concat-host::projects::folder_name()`, which replaces path separators/control characters and trims leading/trailing dots/spaces; no simple name-based traversal bypass was identified.
+2. Re-inspected the API root resolver. It canonicalizes the deepest existing ancestor and appends non-existing path components. The concurrent symlink/path-swap TOCTOU hypothesis remains open; no race test was run.
+3. Re-inspected Android `ConcatApplication.mediaDir`: it creates the app-private media directory with `mkdirs()`, so the new temp-file helper has an existing parent directory under normal app operation. `copyToMediaDirectory` is called by the subtitle import path, whose caller deletes the temporary file in a finally block after captions import.
+4. Audited all seven current fork workflow definitions and corrected CI-PERMISSIONS-001 scope: upstream v0.2.14 has no workflow-level read-only defaults in ci/mobile/build-app/release; current fork/main adds `contents: read` defaults to six workflows, with `terms.yml` remaining `permissions: {}`.
+5. Audited the exact pinned CLA action commit and its compiled `dist/index.js`; confirmed CI-CLA-PAGINATION-001 (only first 100 PR commits are considered for CLA). This applies to the exact v0.2.14 tag and current fork/main because the terms workflow is identical.
+6. Corrected the findings register's old statement that no production source code had changed; fork-side fixes are committed but untested.
+
+**Verification state:** GitHub Actions API returned `total_count: 0` for `main` during this pass. No Rust/Gradle test, build, runtime reproduction, or GPU test has been run. All findings remain source-based unless explicitly noted. Upstream v0.2.14 is unchanged by fork commits.
+
+**Next highest-value work:** resolve CLA pagination by replacing/wrapping the action with a fully paginated contributor enumeration and an integration test; run fork CI for Rust and Android changes; then continue MCP TOCTOU race design and shader control-flow remediation. Do not close findings before tests and source/runtime confirmation.

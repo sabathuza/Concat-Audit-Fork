@@ -997,7 +997,7 @@ Fork/main remediation:
 
 Commits: dd7f268ca8434026db761a3cef01732011c1d95b (implementation), cee75422590f3cbf0b772ce4ea4aabe8a35b5d2c (tests).
 
-No Rust build/test execution has been performed. This closes the source-level empty-PathBuf prefix edge in the fork only, pending tests. The exact upstream v0.2.14 source remains unpatched.
+No Rust build/test execution has been performed. The fork-side source fix is committed, pending tests. The same empty-PathBuf root behavior was then confirmed in exact upstream v0.2.14 src/crates/concat-api/src/lib.rs (blob 254a43051cc189b31ae80245d660b3e0042bbdff); the published upstream release remains unpatched.
 
 ### CI workflow permissions re-audit (2026-12-24)
 
@@ -1038,7 +1038,7 @@ Exact upstream v0.2.14 workflow files were fetched from the tag and compared wit
 - Current fork/main now adds top-level `contents: read` to ci, mobile, build-app, models, nix, and release workflows; terms remains `permissions: {}`. Write scopes remain job-local. Therefore CI-PERMISSIONS-001 is an upstream v0.2.14 hardening gap, with fork/main workflow-level remediation; not an exploitable vulnerability demonstrated.
 - The exact v0.2.14 terms workflow is blob `1f472af2bf9633b9a9891f5d31b0a50d2247cfcc`, identical to the fork/main workflow. It invokes contributor-assistant/github-action at pinned commit `ca4a40a7d1004f18d9960b404b97e5f30a505a08`. The executed `dist/index.js` blob `00fffc311fbc3026bda4126528fa92f39264adf6` fetches only `commits(first: 100)`, despite requesting `hasNextPage/endCursor`, and never paginates. The separate signed-off job paginates commits but checks only DCO trailers. This leaves CLA confirmations unchecked for contributors appearing only after page one. Recorded as CI-CLA-PAGINATION-001.
 
-No workflow patch was made for CLA pagination. Actions API returned zero runs for branch main at check time, so no CI or test result has been verified.
+Fork/main now includes a preflight totalCount guard for the CLA action's 100-commit pagination limit. No workflow run verified it. Actions API returned zero runs for branch main at check time, so no CI or test result has been verified.
 
 ### Session checkpoint — extended review (2026-12-24 WIB)
 

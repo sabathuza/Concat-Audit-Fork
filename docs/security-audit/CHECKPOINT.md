@@ -1478,3 +1478,14 @@ ENHANCE follow-up: `b3ab0a6ceaba6d78142371268e6024ba37212b00` releases the reser
 
 
 PLAYBACK follow-up: `ddea75f887c874e5d9d44116ca5209a72d74ef2d` uses typed I/O errors for unique temporary reservation and `ErrorKind::AlreadyExists` collision handling; latest `playback.rs` blob `1c1cabf8bc95396fb6b444bfa85f3d509d794908`. Not executed.
+
+
+## Checkpoint — 2026-12-24 — STABILIZE-MOTION-CACHE-SYMLINK-001
+
+- **Status:** `K:48-1-0-1-0` — source finding confirmed against upstream and fork pre-patch; remediation and tests committed; verification pending.
+- **Finding:** `STABILIZE-MOTION-CACHE-SYMLINK-001`; motion-cache reads and predictable partial writes followed linked paths under project `cache/stabilize`.
+- **Evidence:** upstream `jub0t/Concat@v0.2.14` blob `768a28f06c1dd9472b43c17e2aca0cc454fa5ecd`; fork pre-patch was identical.
+- **Patch commits:** `69596f59350315ab8d9b17d6ba27979ccc455b85`; tests `2b85ef980961549f2a18d56fc15c25240c557540`; latest source blob `1776f9b7484f1d10d5f43ffe40f79a789a246f9a`.
+- **Completed:** cache-chain validation; linked motion-file rejection; exclusive partial creation; Unix regression tests defined.
+- **Not completed:** Rust tests/build/clippy/fmt/runtime; Windows runtime validation; concurrent replacement hardening.
+- **Next queue:** continue filesystem sink inventory across remaining host/media modules; inspect other caches and re-evaluate cross-process partial-file semantics.

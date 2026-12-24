@@ -2709,12 +2709,10 @@ fn grown(style: &mut TitleStyle, by: f64) {
         let sentinel = outside.path().join("sentinel.png");
         std::fs::write(&sentinel, b"outside").expect("sentinel");
         symlink(outside.path(), root.path().join("titles")).expect("linked title cache");
-        let dirs = AppDirs::under(root.path());
-        let titles = Titles::new(&dirs);
-        assert!(
-            titles.caption_preview(crate::caption_styles::classic(), "hello").is_err(),
-            "a linked cache root is refused"
-        );
+        let linked = root.path().join("titles");
+        assert!(!is_real_cache_directory(&linked), "a linked cache is not real");
+        sweep(&linked, 0);
+        assert!(ensure_cache_directory(&linked).is_err(), "writes refuse a linked cache");
         assert_eq!(std::fs::read(&sentinel).expect("sentinel remains"), b"outside");
     }
 

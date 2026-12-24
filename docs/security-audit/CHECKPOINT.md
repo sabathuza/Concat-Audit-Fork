@@ -1379,3 +1379,6 @@ A review of the new exclusive-copy path found a cleanup edge case: if `create_ne
 - **Completed:** source comparison; directory and file guards; writes routed through existing exclusive-temp replacement helper; Unix regression test added.
 - **Not completed:** test/build/clippy/fmt execution, Windows runtime validation, exploit reproduction, parent-component and concurrent-race hardening.
 - **Next queue:** continue filesystem sink review in remaining `concat-host` modules; inspect card-cache callers and the enhancer/recording partial-file paths; then run available tests when a Rust/Android build environment is available.
+
+
+TITLE-CACHE test follow-up: corrected regression test commit `0193fd6b2aef9f593df856724111a729dbf88e41`; latest `titles.rs` blob `8a7bc8cbdf7569b6e71416b16032b028a866f2bb`. It now directly checks that the symlinked `data/titles` root is rejected and not swept. Still unexecuted.

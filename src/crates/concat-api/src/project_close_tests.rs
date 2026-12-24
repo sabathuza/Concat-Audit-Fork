@@ -197,6 +197,10 @@ fn opening_a_project_outside_write_roots_is_refused() {
         "opening an outside project must be refused before a lock/session is acquired"
     );
     assert_eq!(api.open.holder(&path), None, "no outside lock is held");
+    assert!(
+        !Path::new(&path).join(lock::FILE).exists(),
+        "a refused open must not leave a lock file outside the root"
+    );
 }
 
 /// Save and close(save=true) are disk mutation boundaries. A project
@@ -244,6 +248,11 @@ fn restricted_api_can_create_open_save_and_close_inside_its_root() {
         video: None,
     }));
     let path = allowed.join("Inside").to_string_lossy().into_owned();
+    answered(api.dispatch(Request::ProjectClose {
+        path: path.clone(),
+        save: true,
+    }));
+    answered(api.dispatch(Request::ProjectOpen { path: path.clone() }));
     add_track(&mut api, &path);
     answered(api.dispatch(Request::ProjectSave {
         path: path.clone(),

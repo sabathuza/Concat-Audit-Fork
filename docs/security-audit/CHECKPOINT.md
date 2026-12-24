@@ -1527,3 +1527,14 @@ REVERSE follow-up: `5405a2f9ad76c8d71a4c361ed6b5f8491529e8be` reserves mux outpu
 - **Completed:** config directory validation; settings-file symlink rejection; exclusive staging creation; Unix regression tests defined.
 - **Not completed:** tests/build/clippy/fmt/runtime; Windows runtime validation; parent path and concurrent replacement hardening.
 - **Next queue:** continue app-layer filesystem inventory; inspect preset/font reads and project-open/import path handling; review all changes together once a toolchain is available.
+
+
+## Checkpoint — 2026-12-24 — FONT-CACHE-SYMLINK-001
+
+- **Status:** `K:51-1-0-1-0` — source finding confirmed against upstream and fork pre-patch; remediation and tests committed; verification pending.
+- **Finding:** `FONT-CACHE-SYMLINK-001`; dangling font destination symlinks could redirect `std::fs::copy`, and font/preset cache reads followed linked entries.
+- **Evidence:** upstream `jub0t/Concat@v0.2.14` blob `7eb668cfb7eb07de5bfc482e5e211cae97b4e150`; fork pre-patch blob `cfaef2a82f2a7e340c1e390ca2e859be473b6a22`.
+- **Patch commits:** `a80f4fc189377056e2343a779814f4c14c8c8c2f`; tests `a903a71f223d4a036ee0d3edebdb7cea35f56e2d`; latest source blob `816463023b9cc59ea93100b9e047f41eaa4ccbe8`.
+- **Completed:** fonts/preset directory validation; symlink filtering; exclusive font installation; Unix regression tests defined.
+- **Not completed:** tests/build/clippy/fmt/runtime; Windows runtime validation; parent config path and concurrent replacement hardening.
+- **Next queue:** inspect app-layer project open/save and remaining file chooser/import paths; reconcile all new cache helpers; obtain Rust/Android toolchain for verification.

@@ -1233,3 +1233,8 @@ A targeted review of the exact upstream v0.2.14 `updates.rs` found that `replace
 - Updated the findings register and detailed source review with scope, evidence SHAs, patch commits, and unverified test status.
 - Earlier open items remain: model/updater verify-then-rename TOCTOU hypothesis, shader dynamic-loop termination heuristic, and runtime/CI execution gaps.
 - Next queue: review remaining update install paths (macOS bundle staging and package download folder), inspect caller validation for public `Package` construction, continue exact upstream v0.2.14 file-write sink review, and run CI/tests when a functioning Rust/Android toolchain is available.
+
+
+### AppImage staging follow-up (2026-12-24 15:44 WIB)
+
+Final source adjustment committed as `4457776bbe2b18a6a795412178d532e2ab572a8c`: the exclusive temporary is created with Unix mode `0700` while incomplete, and the test/code formatting was normalized. Final fork `updates.rs` blob: `aff37ea1ecf9cc377b5f6f4e58e78702ad6ff0aa`. GitHub reports zero push workflow runs for source commit `4f465ca5f4ef92a480b94682abd6d45a39949cbb`; the latest source-only permission adjustment is likewise not runtime evidence. All related tests remain unexecuted.

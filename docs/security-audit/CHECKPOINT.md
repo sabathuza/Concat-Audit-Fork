@@ -2135,3 +2135,36 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 5. Windows: batch import limits and updater package-size cap remain lower-priority hardening candidates.
 
 - No application code was changed in this follow-up. No build, test suite, device/emulator test, or Windows runtime test was run. This checkpoint records static source review only.
+
+
+
+## Follow-up — Android backup privacy and dependency-resolved SVG review (2026-12-24 WIB)
+
+### Android Auto Backup: imported media privacy exposure (new finding)
+- Re-fetched `android-native/app/src/main/AndroidManifest.xml` (blob `d8908deca426b0fdea4bf29464be474bb3070a50`): the `<application>` element does not explicitly set `android:allowBackup`, `android:dataExtractionRules`, or legacy `android:fullBackupContent`.
+- Re-fetched `android-native/app/src/main/java/app/concat/editor/ConcatApplication.kt` (blob `9d6c2fdc47ec40041d6054243407a29fdf63bad9`): `mediaDir` is `File(filesDir, "media")`, so user-picked source media is copied into app internal files storage.
+- The app targets SDK 35 in `android-native/app/build.gradle.kts` (blob `68e0536c2b000ba33a3fff90d3f295fe4ee59309`). Android's official Auto Backup documentation says apps targeting API 23+ participate by default, `allowBackup` defaults to true, and files under `getFilesDir()` are backed up unless excluded. It also documents a 25 MB per-app backup quota and notes Android 12+ device-to-device behavior can differ by manufacturer. Source: https://developer.android.com/identity/data/autobackup
+- Therefore imported media in `filesDir/media` is eligible for Android Auto Backup under the current visible manifest/configuration, subject to device backup settings, quota, OS behavior, and any manifest merge overrides not yet inspected. This is a privacy/configuration finding, not evidence of public exposure or compromise of Google-account backup.
+- Proposed finding ID: `ANDROID-BACKUP-MEDIA-001`; severity provisional **Medium privacy risk / hardening**, pending product decision. If media is intended to remain device-local, add API-31+ `data-extraction-rules` and legacy `full-backup-content` exclusions for the media directory, and test both cloud backup and device transfer behavior. Alternatively move transient imported source media to `noBackupFilesDir` only if lifecycle/restore semantics support it. Do not disable all backup blindly: project documents/settings may have intentional restore requirements.
+- No manifest or app code was changed. No merged-manifest inspection, Android backup transport test, restore test, or OEM D2D test was run.
+
+### Android import: existing test coverage reviewed
+- Re-fetched `android-native/app/src/test/java/app/concat/editor/ui/editor/MediaImportTest.kt` (blob `a7041a498ac6d6679f6df0b1ffadfc3860da1f7f`). Existing unit tests cover partial-copy failure, source close failure, cancellation cleanup, adoption failure/cancellation cleanup, successful adoption, and distinct temp files for repeated display names.
+- Existing tests do not cover maximum bytes, aggregate batch limits, disk-full behavior, slow/non-terminating ContentProvider streams, multi-URI partial adoption rollback, or storage cleanup after project/media deletion. This narrows the previous observation: cleanup behavior has meaningful unit coverage, but import resource bounds and batch atomicity remain unverified.
+- Android picker import copies a ContentResolver stream into app-private storage before handing a filesystem path to the engine. This supports the conclusion that ordinary picker import is not a direct URL handoff; it does not prove that all imported formats/demuxers are unable to reference other resources.
+
+### SVG dependency and resolver qualification
+- Re-fetched `src/Cargo.lock` (blob `e7cfc2e53d00c2ee83c0c4d183fccf2`): the locked direct `resvg` version is `0.48.1`; the `concat-media` manifest requests `resvg = "0.48"`.
+- Upstream usvg API documentation describes the default image-href resolver as loading local file paths (absolute or relative to the SVG/resources directory) and explicitly says usvg does not make network requests. The API also allows a custom resolver to forbid local file access. References: https://docs.rs/usvg/0.48.1/usvg/struct.ImageHrefResolver.html and https://docs.rs/usvg/0.48.1/usvg/parser/struct.Options.html
+- The checked-in Concat wrapper sets `resources_dir` to the SVG's parent folder and leaves the default resolver intact. This substantiates a local-image-file read primitive for SVGs that reference external images. It does **not** substantiate HTTP/SSRF, nor reading arbitrary non-image files as rendered pixels. The precise 0.48.1 implementation and Android runtime behavior still need a controlled test.
+- Android's import copy places the SVG in `filesDir/media`; a relative `../` reference could potentially resolve outside that subdirectory but remains within Android's app sandbox unless the app has other file access. An absolute path may only read paths the app process itself can access. No sensitive-file read or pixel disclosure was reproduced.
+- Existing SVG tests cover sibling-image loading but not parent traversal, absolute paths, or symlinks. Keep `MEDIA-SVG-LOCAL-READ-001` provisional until controlled tests establish impact and supported workflow expectations.
+
+### Updated queue
+1. Android: inspect merged release manifest and confirm backup attributes/rules; decide intended backup policy for imported media vs projects/settings; implement only after policy decision and add backup/restore tests.
+2. Android: add byte-counting and aggregate import limits with cancellation/disk-full tests; inspect cleanup on project deletion and partial multi-file adoption.
+3. SVG: add isolated fixtures for sibling image, `../` path, absolute path, and symlink escape on Windows and Android; verify whether the resulting pixels disclose file contents. Use only benign test files.
+4. FFmpeg: inspect actual Android-linked protocols/demuxers and MIME filtering; validate with a local controlled fixture only.
+5. Windows: continue prioritizing filesystem resolver behavior and local media import resource bounds.
+
+- No application code was changed. This entry is static source/dependency review plus documentation review; no builds, test suites, emulator tests, or Windows runtime tests were run.

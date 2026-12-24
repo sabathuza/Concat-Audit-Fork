@@ -961,3 +961,7 @@ The repository workflow directory contains seven workflows: build-app.yml, ci.ym
 - terms workflow remains top-level `permissions: {}` and grants narrow job-level permissions only where required.
 
 GitHub workflow metadata reports all seven workflows as active. However, the Actions runs endpoint returned `total_count: 0` at the time checked. Therefore none of the committed changes has a recorded CI run in this repository yet. Do not claim Rust, Kotlin, build, or emulator tests passed.
+
+### Android import test strengthening
+
+The injected stream-failure test now seeds an existing `keep.bin` file and asserts that failure removes only the newly created partial import while preserving the pre-existing media. Commit: 077a4111fbc85fd6684a4df7353cd9476215d984. Test remains unexecuted.

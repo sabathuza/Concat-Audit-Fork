@@ -123,7 +123,10 @@ fn ensure_template_library(path: &Path) -> Result<(), String> {
     if is_real_template_library(path) {
         Ok(())
     } else {
-        Err(format!("refusing linked or non-directory template library {}", path.display()))
+        Err(format!(
+            "refusing linked or non-directory template library {}",
+            path.display()
+        ))
     }
 }
 

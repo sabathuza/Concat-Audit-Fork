@@ -1292,3 +1292,9 @@ After documentation updates, `updates.rs` received formatting-only commit `39610
 - **Patch:** `f89f7abff8241cbf7f47ba92c58248f0c4e40902` validates `effects` and `staging` via `ensure_pack_directory()` before package state/mutations, rejecting final-component symlinks, non-directories and Windows reparse points. Unix regression test `pack_sync_refuses_a_symlinked_effects_directory` checks an outside sentinel. Verified `packs.rs` blob `14a7101eaa5cbc0451f2c226d151c2057f6badfa`.
 - **Validation:** source re-fetched and code/test presence verified. Rust tests/build/format/runtime reproduction remain unexecuted. Parent-directory symlinks and concurrent replacement after validation remain limitations.
 - **Status:** audit remains in progress `K:M-N-O-Q-Z`; continue inventory of pack directory roots, project/template filesystem operations, and upstream/fork divergence.
+### Post-patch verification (2026-12-24 16:07 WIB)
+
+- Re-fetched current `packs.rs`: blob `14a7101eaa5cbc0451f2c226d151c2057f6badfa`; confirmed the `effects`/`staging` guard, safe whole-file writer delegation, and both Unix regression test definitions are present.
+- Re-fetched findings register and review; confirmed all three new IDs (`TEMPLATE-SAVE-SYMLINK-001`, `PACKS-METADATA-SYMLINK-001`, `PACKS-DIR-SYMLINK-001`) are recorded. Review headings now carry the same IDs (documentation commit `c4a8053bc78289370a775b9db0676234e6353878`).
+- GitHub Actions query for push runs on source commit `f89f7abff8241cbf7f47ba92c58248f0c4e40902` returned zero runs. This is not a test pass. No Rust toolchain/runtime validation has occurred.
+- Audit continues; status `K:M-N-O-Q-Z`.

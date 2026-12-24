@@ -7,19 +7,26 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 
+/** Maximum size of one picked source file copied into private app storage (1 GiB). */
+internal const val MAX_PICKED_FILE_BYTES: Long = 1L shl 30
+
 /**
  * Copies a picked stream into app-private media storage.
  *
  * The target is created uniquely so concurrent picks with the same display
  * name cannot truncate one another. A failed copy, close, or cancellation
  * check removes only the new target; previously imported media is untouched.
+ * The byte ceiling is enforced while streaming, without trusting provider
+ * metadata such as OpenableColumns.SIZE.
  */
 internal fun copyToMediaDirectory(
     input: InputStream,
     mediaDir: File,
     displayName: String,
     ensureActive: () -> Unit = {},
+    maxBytes: Long = MAX_PICKED_FILE_BYTES,
 ): File {
+    require(maxBytes >= 0) { "maxBytes must not be negative" }
     val safeName = displayName
         .replace(Regex("[^A-Za-z0-9._-]"), "_")
         .takeLast(80)
@@ -30,11 +37,18 @@ internal fun copyToMediaDirectory(
             target = File.createTempFile("picked-", "-$safeName", mediaDir)
             target!!.outputStream().use { destination ->
                 val buffer = ByteArray(1 shl 20)
+                var copiedBytes = 0L
                 while (true) {
                     ensureActive()
                     val count = source.read(buffer)
                     if (count < 0) break
-                    if (count > 0) destination.write(buffer, 0, count)
+                    if (count > 0) {
+                        if (count.toLong() > maxBytes - copiedBytes) {
+                            throw IOException("Picked file exceeds the " + maxBytes + "-byte import limit")
+                        }
+                        destination.write(buffer, 0, count)
+                        copiedBytes += count.toLong()
+                    }
                 }
                 ensureActive()
             }

@@ -377,6 +377,7 @@ fn footage(
     let partial_audio = request.target.with_extension("part.m4a");
     let partial_muxed = request.target.with_extension("muxed.part.mp4");
     let audio_reservation = reserve_reverse_partial(&partial_audio)?;
+    let muxed_reservation = reserve_reverse_partial(&partial_muxed)?;
     drop(audio_reservation);
     let muxed = mix_to_file(
         &[span_clip(request, "areverse")],
@@ -384,8 +385,7 @@ fn footage(
         &partial_audio,
     )
     .and_then(|()| {
-        let reservation = reserve_reverse_partial(&partial_muxed)?;
-        drop(reservation);
+        drop(muxed_reservation);
         mux(&partial_video, &partial_audio, &partial_muxed)
     })
     .map_err(|error| error.to_string());

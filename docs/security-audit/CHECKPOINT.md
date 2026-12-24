@@ -1351,3 +1351,11 @@ Commit `80175029772452531ae6de4f2f4ed802659218df` extends `artwork_cache_refuses
 - **Validation:** source/test definitions re-fetched; push workflow queries returned zero runs for commits checked. No Rust tests, build, format or runtime reproduction executed.
 - **Next:** audit downloaded Concat sound cache `<data>/sounds`, especially manifest cache, verified download cache hits, partial paths and root symlink handling. Then inspect remaining user-library roots and exports.
 - **Status:** audit in progress `K:M-N-O-Q-Z`; checkpoint time 2026-12-24 17:51 WIB.
+
+### Downloaded Concat sound cache symlink audit batch (2026-12-24 18:05 WIB)
+
+- **New confirmed upstream + fork finding:** `SOUND-CACHE-SYMLINK-001`. Upstream v0.2.14 `sounds.rs` blob `5758fd7fb2e8c0ed25800a5c068efee1bfa6aba4` matches fork pre-patch source. `fetch_catalogue()` wrote manifest through a potentially symlinked cache root/manifest; `cached_catalogue()` read through it. `fetch_sound()` accepted `target.is_file()` cache hits without SHA-256 verification, following symlinked entries and returning arbitrary local file content as an official sound. Local app-data write access and catalogue/download operation required; not remote unauthenticated.
+- **Fork remediation:** `8240ded9d3551c11393199957f2f94c39ec16997` validates the cache root and safely writes the manifest; `d2a8b82706bf8a058b877485d1f4a3f700f9cd1f` adds Unix root/manifest symlink tests; `42c53697675bd830ba57ae929f1c49c95ca213ea` verifies cached file digests and removes symlink cache entries without following them, with a regression test. Cleanup commit `23de05b350313f12518afc3bd187e990ac2c6b65`. Current `sounds.rs` blob `1f543aea5937e56477bc06dd94597eb2f6e64383`.
+- **Validation:** source and test definitions re-fetched; push workflow queries returned zero runs for commits checked. No Rust tests, build, format or runtime reproduction executed.
+- **Limitations / next:** cache validation is path-based; digest verification reopens the path, so a concurrent replacement race is not eliminated. Parent data-directory components remain outside this guard. Continue audit of remaining audio-library entrypoints, voices caller paths, export destinations and remaining filesystem sinks.
+- **Status:** audit in progress `K:M-N-O-Q-Z`; checkpoint time 2026-12-24 18:05 WIB.

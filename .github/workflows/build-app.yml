@@ -48,6 +48,10 @@ name: Build app
 # Started by hand as well, on any ref: every bundle built and started,
 # the export run included, without a tag or a release. Its bundles stay
 # artifacts of the run; nothing is published.
+# Every workflow starts read-only; publishing jobs opt into write explicitly.
+permissions:
+  contents: read
+
 on:
   workflow_dispatch:
     inputs:

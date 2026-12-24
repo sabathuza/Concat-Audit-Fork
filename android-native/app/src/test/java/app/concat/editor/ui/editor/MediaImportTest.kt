@@ -186,4 +186,33 @@ class MediaImportTest {
             directory.deleteRecursively()
         }
     }
+    @Test
+    fun exceedingByteLimitRemovesPartialTarget() {
+        val directory = Files.createTempDirectory("concat-media-import-test").toFile()
+        try {
+            try {
+                copyToMediaDirectory("123456".byteInputStream(), directory, "clip.mp4", maxBytes = 5)
+                throw AssertionError("copy should exceed the configured byte limit")
+            } catch (expected: IOException) {
+                assertTrue(expected.message!!.contains("import limit"))
+            }
+            assertTrue(
+                "an oversized import must not leave a partial target",
+                directory.listFiles().orEmpty().isEmpty(),
+            )
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun fileAtByteLimitIsAccepted() {
+        val directory = Files.createTempDirectory("concat-media-import-test").toFile()
+        try {
+            val file = copyToMediaDirectory("12345".byteInputStream(), directory, "clip.mp4", maxBytes = 5)
+            assertEquals("12345", file.readText())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
 }

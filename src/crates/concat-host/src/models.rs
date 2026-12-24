@@ -640,14 +640,30 @@ fn open_partial(path: &Path) -> std::io::Result<std::fs::File> {
     let file = options.open(path)?;
     let metadata = file.metadata()?;
 
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if metadata.nlink() > 1 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "the partial download has multiple hard links",
+            ));
+        }
+    }
+
     #[cfg(windows)]
     {
-        use std::os::windows::fs::MetadataExt;
         use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
         if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
                 "the partial download is a reparse point",
+            ));
+        }
+        if windows_number_of_links(&file)? > 1 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "the partial download has multiple hard links",
             ));
         }
     }
@@ -659,6 +675,25 @@ fn open_partial(path: &Path) -> std::io::Result<std::fs::File> {
         ));
     }
     Ok(file)
+}
+
+#[cfg(windows)]
+fn windows_number_of_links(file: &std::fs::File) -> std::io::Result<u32> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    };
+
+    // MetadataExt::number_of_links is nightly-only. Use the stable Win32
+    // handle query so production builds stay on stable Rust.
+    let mut information: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    let result = unsafe {
+        GetFileInformationByHandle(file.as_raw_handle() as _, &mut information)
+    };
+    if result == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(information.nNumberOfLinks)
 }
 
 /// Checks a finished download against the digest the table carries.

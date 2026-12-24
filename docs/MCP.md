@@ -44,6 +44,8 @@ On Windows, write the path with doubled backslashes in JSON: `"C:\\Program Files
 
 Choose explicitly with `--mcp window` (fail rather than run on its own) or `--mcp headless`; the default is `--mcp auto`. To reach a server elsewhere, set `CONCAT_API_ADDRESS` (e.g. `127.0.0.1:7420`) and `CONCAT_API_TOKEN` in the client's `env` for the server.
 
+**Network security:** the TCP JSON-RPC transport is plaintext and does not use TLS. The token authenticates a caller; it does not encrypt the token or requests in transit. Anyone able to observe the network path may capture the token and the project/media metadata and commands sent over the connection. Keep the listener on loopback when possible. For another machine, use an authenticated SSH tunnel or a trusted VPN that encrypts the path; do not expose the TCP listener directly to an untrusted LAN or the public internet. A non-loopback bind is not made safe by a strong token alone.
+
 Either way the agent writes files - projects, exports, frames - only under your home folder. Set `CONCAT_MCP_ROOTS` (a path list, `:`-separated, `;` on Windows) to allow other folders in headless mode.
 
 The agent edits projects of its own; it does not edit the project open in the window while you watch. That ("live mode") is planned in [#337](https://github.com/jub0t/Concat/issues/337).

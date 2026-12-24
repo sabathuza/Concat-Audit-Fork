@@ -873,3 +873,18 @@ Commits:
 
 **Verification:** GitHub file/commit diffs were inspected. No Android Gradle/JVM test execution was available; the commit has no reported workflow runs or status checks. Treat this as a committed source fix with unverified tests, not as a proven runtime fix. The separate lifecycle case where copying succeeds but a later project import/replace fails may still leave an unreferenced complete file; do not add broad media deletion without reference-aware ownership/GC.
 
+### MCP write-root enforcement patch (2026-12-24)
+
+A production-source remediation is now committed on current fork/main:
+
+- Api::open() checks writable(path) before looking up/opening the project. This prevents a restricted API from creating a writable session or project lock outside configured roots.
+- Api::save() checks writable(path) immediately before Session::save(). ProjectClose(save=true) uses this same guarded save path.
+- The restrict_writes_to() documentation now accurately states that ProjectOpen is write-capable because it claims a project lock and creates an editable session; read-only media probes remain unrestricted.
+- Regression tests now cover outside-root open, save, close(save=true), a valid in-root create/edit/save/close flow, and (Unix) a symlink inside an allowed root pointing to an outside project.
+
+Commits:
+- Production guard: 59a91954c47412f2610514e7ec6e4228136a8a34
+- In-root and symlink tests: cc3cb799a6387b2682e8a1d4a376b98a7a60de98
+- Test path correction: e916227c84b451d0c7a7f33f3451445efae21774
+
+**Verification:** source diff inspected; Rust tests were not run. The patch is committed but not verified by build/runtime. Run cargo test -p concat-api --lib. The symlink test is cfg(unix). Keep MCP-WRITE-ROOTS-001 open until tests pass and a transport-level check confirms the configured roots are actually applied to the MCP/API instance. Review symlink/race behavior and all alternate save paths before closure.

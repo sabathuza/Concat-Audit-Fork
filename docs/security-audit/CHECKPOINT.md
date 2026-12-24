@@ -842,7 +842,7 @@ Detailed source analysis and exact line context are appended to `docs/security-a
 
 - Created draft PR #1: https://github.com/sabathuza/Concat-Audit-Fork/pull/1
 - Branch: `audit/mcp-write-root-guard`
-- Head commit: `48628d3f03487bc6be45869dadee218eff1f5846`
+- The live branch head is shown on the linked PR; documentation commits continued after the initial code/test commit.
 - Code change: `Api::open()` checks configured write roots before project open/lock acquisition; `Api::save()` re-checks roots at the disk-write boundary. `ProjectClose(save=true)` uses the guarded save path.
 - Added regression tests: (a) outside-root open is refused and does not leave a lock file; (b) a session opened before roots are narrowed cannot save or close-with-save outside the new roots and remains held after refusal; (c) an in-root symlink to an outside project is refused without creating a lock; (d) in-root create/save/close/reopen/close remains allowed.
 - PR remains draft/unmerged. No local Rust build/test was run. GitHub Actions run lookup returned no run for this head when checked; CI status is unknown, not passing.

@@ -1492,3 +1492,16 @@ PLAYBACK follow-up: `ddea75f887c874e5d9d44116ca5209a72d74ef2d` uses typed I/O er
 
 
 REVERSE follow-up: `5405a2f9ad76c8d71a4c361ed6b5f8491529e8be` reserves mux output before mixing and releases it when mux starts; latest `reverse.rs` blob `12fbf6e3f61df41ed11d99343d7d24c221ffc255`. Not executed.
+
+
+## Session checkpoint — 2026-12-24 — expanded filesystem audit
+
+- **Project:** Concat Android v0.2.14 security audit / `sabathuza/Concat-Audit-Fork`.
+- **Progress:** no percentage assigned yet. The audit scope is still open and the complete repository-wide filesystem inventory has not been bounded; assigning a percentage now would be misleading. Review log has advanced through section 48.
+- **Completed this continuation:** ten additional source-level symlink findings recorded and remediations/regression tests committed in the fork: `CARD-CACHE-SYMLINK-001`, `RECORDING-OUTPUT-SYMLINK-001`, `ENHANCE-OUTPUT-SYMLINK-001`, `LOG-FOLDER-SYMLINK-001`, `MASK-STORE-SYMLINK-001`, `TRIPWIRE-SYMLINK-001`, `PROXY-CACHE-SYMLINK-001`, `REVERSE-CACHE-SYMLINK-001`, `PLAYBACK-PCM-CACHE-SYMLINK-001`, and `STABILIZE-MOTION-CACHE-SYMLINK-001`.
+- **Source/docs updated:** findings register, follow-up source review, and this checkpoint. Latest docs commits: register `1c316f6709869735df694b74b6657e30d1c8ac81`; review `896408d9ff944fc596f30ea431021249e39a7579`; checkpoint `2e68e1e35236373ede0dad789ab93fe4e20633c9`.
+- **Verification evidence:** GitHub Actions workflow-runs API currently returns `total_count: 0`; this does not establish that Actions are disabled. Local runtime has Java only; `rustc`, `cargo`, `rustfmt`, and Gradle are unavailable. No Rust tests, build, clippy, formatting, Android build, emulator, or exploit reproduction was executed.
+- **Owner decisions:** maintain upstream/fork provenance; do not label source patches as runtime-verified; keep local-attacker preconditions and TOCTOU limitations explicit.
+- **Risks/blockers:** several new patches rely on path-based metadata checks and do not fully eliminate concurrent replacement; FFmpeg/audio writers reopen reserved pathnames; Windows behavior remains untested; recording creation now refuses existing destinations; Tripwire exclusive marker creation may alter stale/concurrent marker behavior.
+- **Ongoing:** audit remaining repository filesystem sinks; review cross-process partial-file and retry behavior; prepare a reproducible verification matrix once a Rust/Android toolchain is available.
+- **Next work queue:** inspect remaining `concat-host` modules and app-layer file selection/callers; review the new helpers for compile/API compatibility; run `cargo fmt`, focused crate tests, workspace tests/clippy, Android Gradle checks, and platform-specific symlink regressions when tooling is available.

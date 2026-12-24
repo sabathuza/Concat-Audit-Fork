@@ -393,6 +393,42 @@ mod tests {
         folder
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn log_creation_and_previous_run_refuse_a_symlinked_folder() {
+        use std::os::unix::fs::symlink;
+        let outside = scratch("linked-outside");
+        let parent = std::env::temp_dir().join(format!("concat-log-linked-parent-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&parent);
+        std::fs::create_dir_all(&parent).expect("parent");
+        let linked = parent.join("logs");
+        let sentinel = outside.join("concat-20260101-000000.log");
+        std::fs::write(&sentinel, b"keep external log").expect("sentinel");
+        symlink(&outside, &linked).expect("logs symlink");
+        assert!(RunFile::create(&linked, (1_726_316_096, 0), Limits::default()).is_err());
+        assert_eq!(previous(&linked), None, "do not read through the linked root");
+        assert_eq!(std::fs::read(&sentinel).expect("external log remains"), b"keep external log");
+        let _ = std::fs::remove_dir_all(&parent);
+        let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_discovery_ignores_symlinked_log_files() {
+        use std::os::unix::fs::symlink;
+        let folder = scratch("linked-entry");
+        let outside = scratch("linked-entry-outside");
+        let target = outside.join("victim.log");
+        std::fs::write(&target, b"external log").expect("target");
+        let link = folder.join("concat-20260101-000000.log");
+        symlink(&target, &link).expect("log symlink");
+        assert!(runs(&folder).is_empty(), "linked log is not a run");
+        assert_eq!(previous(&folder), None);
+        assert!(std::fs::symlink_metadata(&link).expect("link remains").file_type().is_symlink());
+        let _ = std::fs::remove_dir_all(&folder);
+        let _ = std::fs::remove_dir_all(&outside);
+    }
+
     #[test]
     fn pruning_keeps_the_newest_and_leaves_everything_else_alone() {
         let folder = scratch("prune");

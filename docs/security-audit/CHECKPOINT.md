@@ -548,3 +548,44 @@ This correction supersedes any implication that current-main `account.rs`/`packs
 7. Reproduce the shader conditional-break termination gap with tests; no code patch or test run was performed in this pass.
 
 - No application source was changed in this review. No build, unit test, Android runtime test, or GPU runtime test was run.
+
+
+## Additional review — 2026-12-24 (WIB), Android export retention and server startup
+
+### Android export/share lifecycle — confirmed behavior; retention consideration
+- Source: `android-native/app/src/main/java/app/concat/editor/export/ExportManager.kt` (current fork/main).
+- Export output is created under the app-private cache directory `cache/exports/`, with a sanitized title and timestamp-based filename.
+- After rendering, `publish()` copies the file into the public MediaStore Movies/Concat collection. On Android 10+ it uses `RELATIVE_PATH` and `IS_PENDING`, then clears the pending flag after writing; on failure it deletes the MediaStore row. On pre-Android-10 devices it writes the legacy Movies/Concat file path, consistent with the manifest's WRITE_EXTERNAL_STORAGE permission capped at API 28.
+- The share sheet prefers the published MediaStore URI; if publication failed, it uses FileProvider for the app-private cache file. The outgoing ACTION_SEND intent has MIME type video/mp4 and FLAG_GRANT_READ_URI_PERMISSION. This is a read-only share grant.
+- No explicit deletion of the app-private export file was found in the reviewed ExportManager flow after publish, share, cancel/dismiss, or completion. The app-private copy can therefore remain in cache until Android/app cache cleanup. This is a **DATA-RETENTION / PRIVACY CONSIDERATION**, not evidence that another app can read the file. A future hardening option is a documented retention policy and bounded cleanup of old exports, ensuring no active share/export is deleted.
+- The published Movies/Concat copy is intentionally user-visible and remains outside app-private storage; user deletion is the expected lifecycle for that copy.
+
+### Automation server startup — caller confirmed
+- Source: `src/crates/concat/src/panes/settings.rs` (current fork/main), in `restart_server()` and `apply_server_draft()`.
+- The desktop settings layer starts the JSON server only when the saved Automation server preference is enabled. It parses the saved listen value as a SocketAddr, passes it as `Config.json`, passes the configured token (or lets the server mint one when blank), and registers the discovery file under the app config directory.
+- Changing address while the server is running causes a restart; changing only the token swaps the token without restarting active jobs. Restarting with active jobs asks for confirmation before stopping those jobs.
+- The server library's documented default Config has no listener, but the desktop UI explicitly supplies a TCP address when enabled. The default loopback address and off-loopback warning-state plumbing were reviewed in the prior checkpoint. This pass confirms the production caller and does not find a hidden auto-start path outside the preference switch in the reviewed settings code.
+- The settings model passes a `server_local` boolean derived from whether the host is loopback into the UI. The exact rendered warning copy/confirmation behavior was not independently verified in this pass; do not overstate it as a mandatory confirmation gate. Off-loopback binds remain an operator-configured plaintext exposure risk unless protected by an encrypted tunnel/network isolation.
+
+### GitHub Actions permissions and reusable workflow secrets — refined
+- Sources: `.github/workflows/ci.yml`, `.github/workflows/mobile.yml`, `.github/workflows/build-app.yml`, `.github/workflows/release.yml` (current fork/main).
+- CI, mobile, and desktop build workflow headers/jobs do not declare explicit least-privilege `permissions:` blocks. Their effective `GITHUB_TOKEN` rights therefore depend on repository/organization Actions defaults and caller context. The release workflow's publish job alone explicitly grants `contents: write`; this is appropriately isolated within that workflow.
+- CI and mobile use `pull_request` rather than `pull_request_target` in the inspected triggers. The inspected workflows pin third-party actions to full commit SHAs.
+- Release invokes the desktop and mobile reusable workflows with `secrets: inherit`. Their workflow declarations enumerate the secret names they accept, but this is not by itself proof that all inherited secrets are exposed to every step; exact secret-expression usage and environment protections still need repository/runtime review. Android signing is gated by the release-only `sign: true` input and is described as a separate post-build step; no PR signing secret path was observed in the reviewed mobile workflow.
+- Classification: **HARDENING RECOMMENDATION**, not a confirmed token-abuse vulnerability. Recommended: set explicit minimal permissions at workflow/job level (for example, read-only contents for checkout/build jobs and write only for publish), then run the full reusable workflows to verify artifact/cache/upload requirements. Inspect actual repository Actions defaults, branch/tag rules, environments, and secret configuration before claiming effective privileges.
+
+## Findings register update
+- `ANDROID-EXPORT-RETENTION-001` — App-private export copies under cache/exports are not explicitly deleted by the reviewed ExportManager lifecycle; bounded age/size cleanup is a privacy/retention hardening option. No cross-app access demonstrated.
+- `CI-PERM-001` — Reconfirmed hardening recommendation: CI/mobile/build workflows omit explicit least-privilege token permissions; effective token scope depends on GitHub repository/organization defaults and reusable-workflow caller context.
+- `MCP-BIND-001` — Caller-level refinement: desktop starts the TCP server only when the preference is enabled and passes the configured socket address; UI receives loopback state, but rendered warning/mandatory confirmation was not verified here. Non-loopback plaintext risk remains conditional.
+
+## Next queue (updated)
+1. Review actual Android device/runtime behavior: picker URI copy under background/process pressure; export/share URI grant recipient behavior; cache retention and cleanup.
+2. Locate the UI source that consumes `server_local` and verify whether off-loopback warning is informational or a blocking confirmation.
+3. Verify Windows discovery-file ACLs and test two simultaneous desktop instances for discovery-file overwrite/removal races.
+4. Verify ureq 2.12.1 redirect semantics from exact crate source or an isolated test, including HTTPS-to-HTTP and cross-origin Authorization behavior.
+5. Reproduce the WGSL conditional-break gap with a regression test and determine runtime GPU impact; no code patch or tests were run.
+6. Add explicit minimal GitHub Actions permissions only after inventorying checkout, artifact, cache, reusable-workflow, and publish requirements; verify repository/org defaults and protections.
+7. Continue endpoint-to-source mapping for network traffic and inspect actual VirusTotal dropped text artifacts if the user can provide them.
+
+- No application source or workflow source was changed in this review. No build, unit test, Android device test, or GPU runtime test was run.

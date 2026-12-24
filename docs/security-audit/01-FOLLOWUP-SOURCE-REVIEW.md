@@ -279,3 +279,18 @@ Remediation committed:
 Commits: 9867a60986134c6c841be953ff8c96845a0f6e03, e0afb397b37b77ad2a0179eec75d1e0ad4bc9652, c0dddfdd5f92ecf4b9cc2dcfc21174280e119903.
 
 No build or test was run. Confirm that server startup and Headless API behavior fail closed under an environment with both home variables unset; only then mark this finding resolved.
+
+## 17. Exact upstream v0.2.14 tag audit (upstream jub0t/Concat)
+
+The correct release source was fetched from upstream repository jub0t/Concat at ref v0.2.14 (not from the audit fork's refs). Confirmed source evidence:
+
+- src/crates/concat-api/src/lib.rs — blob 254a43051cc189b31ae80245d660b3e0042bbdff. ProjectOpen does not call writable() before projects::open()/adopt(); ProjectSave and ProjectClose(save=true) do not re-check roots before Session::save(). MCP-WRITE-ROOTS-001 is present in the exact release source.
+- src/crates/concat-effects/src/shader.rs — blob 5fd17f045277b8ce303a4a09ac9f7c9cbe782b33. The blob SHA is identical to the fork/main shader file; the same bounded()/breaks() implementation and static validation weakness exist in v0.2.14.
+- android-native/app/src/main/java/app/concat/editor/ui/editor/EditorViewModel.kt — blob 5e04f1d7bd198a2bd7f699e17e07236d00179c12. copyIn() creates a target and copies the provider stream without deleting a partial target on copy failure. The 1 shl 20 argument is a copy buffer size, not a maximum byte count.
+- src/crates/concat-mcp/src/backend.rs — blob d228538fba2167e6a88904ff5a0df823e23c3c89, identical to the inspected fork/main backend.
+- src/crates/concat-server/src/lib.rs — blob b9095ad49b064675974bf2a05db4db8395dfe2ea. home_root() can return empty if HOME and USERPROFILE are absent; Server::start() passes this empty vector to restrict_writes_to(), which leaves writes unrestricted. This confirms MCP-EMPTY-ROOTS-001 in v0.2.14.
+- src/crates/concat-server/src/json.rs — blob df0878855fa97d5e905b4ab6c19e4ff3d116d9b5.
+
+Scope consequence: MCP-WRITE-ROOTS-001, MCP-EMPTY-ROOTS-001, SHADER-LOOP-001, ANDROID-IMPORT-PARTIAL-001, ANDROID-IMPORT-SIZE-001 and the reviewed MCP TCP cleartext transport behavior are present in the upstream v0.2.14 source. The fixes now committed to sabathuza/Concat-Audit-Fork do not change the published upstream release. HUB-HTTP-001 and the newer signed-pack trust chain remain current fork/main-only; the v0.2.14 tree lacks src/crates/concat-host/src/account.rs and packs.rs.
+
+No Android APK binary was independently decompiled or matched against this tag. Source attribution is exact to the upstream tag, not a binary integrity proof.

@@ -447,7 +447,20 @@ impl Store {
         let token = match self {
             #[cfg(any(target_os = "macos", windows))]
             Store::System => system::load()?,
-            Store::File(path) => std::fs::read_to_string(path).ok()?,
+            Store::File(path) => {
+                let metadata = std::fs::symlink_metadata(path).ok()?;
+                if !metadata.is_file() || metadata.file_type().is_symlink() {
+                    return None;
+                }
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::MetadataExt;
+                    if metadata.file_attributes() & 0x400 != 0 {
+                        return None;
+                    }
+                }
+                std::fs::read_to_string(path).ok()?
+            },
         };
         let token = token.trim();
         (!token.is_empty()).then(|| token.to_owned())
@@ -1052,6 +1065,20 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[cfg(unix)]
+    #[test]
+    fn a_file_store_does_not_load_a_token_through_a_symlink() {
+        use std::os::unix::fs::symlink;
+        let folder = tempfile::tempdir().expect("folder");
+        let outside = tempfile::tempdir().expect("outside");
+        let victim = outside.path().join("external-token");
+        std::fs::write(&victim, "external-secret").expect("victim");
+        let token_path = folder.path().join("hub-sign-in");
+        symlink(&victim, &token_path).expect("token symlink");
+        assert_eq!(Store::File(token_path).load(), None);
+        assert_eq!(std::fs::read_to_string(&victim).expect("victim remains"), "external-secret");
+    }
+
     #[test]
     fn saving_a_sign_in_does_not_follow_a_symlink_at_the_token_path() {
         use std::os::unix::fs::symlink;

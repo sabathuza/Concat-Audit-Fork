@@ -1916,3 +1916,26 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 - Session status: source audit only; no exploit reproduction, source patch, build, automated tests, APK/desktop binary validation, or CI success claimed.
 
 - Additional rendering-path verification: `src/crates/concat-media/src/decode.rs` `Decoder::open()` also calls `crate::svg::readable(path)` before FFmpeg opens the picture. Therefore the same SVG resolver is used not only during initial probe/import but again when decoding frames for preview/export. The SVG source path remains the project media path, so a later decode can repeat the external-image resolution. This strengthens the reachable dataflow; it still does not establish that an attacker receives the output automatically.
+
+
+## Desktop SVG reachability and Wayland drop resource review — 2026-12-24 (WIB)
+
+### Desktop SVG import reachability (confirmed source path; impact not reproduced)
+- Sources: `src/crates/concat/src/lib.rs`, `src/crates/concat/src/panes/media_bin.rs`, `src/crates/concat-host/src/media.rs`, `src/crates/concat-media/src/probe.rs`, `src/crates/concat-media/src/svg.rs`.
+- Desktop `IMPORT_MEDIA_EXTENSIONS` explicitly includes `svg`; `Editor.on_import_media` calls `host::pick_files_then`, then routes selected paths to `MediaMsg::Import`.
+- Desktop drag-and-drop routes paths to the same `MediaMsg::Import` path (or start-screen pending media import); `MediaMsg::Import` calls `concat_host::media::probe`, which calls `concat_media::probe`, which calls `svg::readable` for `.svg`/`.svgz` paths.
+- Therefore `MEDIA-SVG-LOCAL-READ-001` is now **CONFIRMED REACHABLE THROUGH THE DESKTOP IMPORT FLOW AT SOURCE LEVEL**, unlike Android's reviewed Photo Picker/audio flows. The underlying resvg/usvg resolver behavior and ability to reference absolute/parent-traversal local image paths were previously verified at dependency source level.
+- A crafted SVG can potentially cause Concat to read supported image files accessible to the process and incorporate them into the rendered SVG preview/export. This remains a **local-file disclosure candidate, user-mediated**, not a demonstrated disclosure. No crafted SVG PoC, secret-file read, screenshot/export leak, or desktop runtime test was performed.
+- The standard Import Media dialog filter includes `svg` but omits `svgz`; drag-and-drop passes dropped paths to the common import path without that picker filter. `svgz` remains handled by `svg::is_svg` if passed through another supported path.
+- Remediation remains: restrict external image resolution to canonicalized resources strictly inside the SVG's resource directory; reject absolute paths and traversal/symlink escapes; preserve legitimate sibling-image support. Add tests for sibling success, `../`, absolute paths, symlink escapes, and nested SVG references.
+
+### Wayland drag-and-drop input size (source-level resource-exhaustion hardening candidate)
+- Source: `src/crates/concat/src/wayland_drop.rs`.
+- Native Wayland listener accepts `text/uri-list`; on drop, `receive()` reads the pipe in 4 KiB chunks into an unbounded `Vec<u8>` and then parses every line into a `Vec<PathBuf>`.
+- `SOURCE_MS = 2000` is used as a `poll()` timeout for each read iteration, not as a total transfer deadline. A producer that continues supplying data before each timeout can cause unbounded allocation/time; there is no cumulative byte cap, URI count cap, or total deadline in the reviewed function.
+- Parsed paths are passed to the window drop handler and then imported/probed. This requires a local drag-and-drop interaction and a Wayland data source; it is not a remote network attack and no reproduction or memory exhaustion was performed.
+- Classification: **LOCAL USER-MEDIATED RESOURCE-EXHAUSTION / HARDENING CANDIDATE**, not a confirmed exploitable vulnerability. Recommend cumulative byte limit (e.g. a conservative fixed maximum), URI count/path length caps, and one absolute deadline; stop reading and reject the entire offer when exceeded. Add tests for oversized list, too many entries, malformed URI, and a slow/continuous producer.
+
+### Scope and test status
+- These desktop observations are from the current fork `main` source tree. Do not backdate them to upstream APK v0.2.14 unless exact-tag source is independently checked.
+- No patch applied; no compilation, unit tests, desktop runtime, Wayland compositor test, SVG exploit reproduction, or export disclosure test performed.

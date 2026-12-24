@@ -1417,3 +1417,14 @@ Source formatting follow-up: latest `titles.rs` blob `0d9c7431e2e9ee905ef2b6d35b
 - **Completed:** exclusive recording-file creation; symlink checks in repair; regression tests defined; no-op read-only repair behavior preserved.
 - **Not completed:** tests/build/clippy/fmt/runtime; Windows runtime validation; path race elimination; review of UX for existing destination files.
 - **Next queue:** inspect Enhance's predictable partial output paths and remaining job/cache marker sinks, then continue the rest of `concat-host` filesystem inventory.
+
+
+## Checkpoint — 2026-12-24 — ENHANCE-OUTPUT-SYMLINK-001
+
+- **Status:** `K:41-1-0-1-0` — source finding confirmed against upstream and fork pre-patch; remediation and tests committed; verification pending.
+- **Finding:** `ENHANCE-OUTPUT-SYMLINK-001`; deterministic partial enhancement outputs and cache-hit checks followed symlinks under the project cache.
+- **Evidence:** upstream `jub0t/Concat@v0.2.14` blob `a7ac19d70b68e70aa902239c4ab2521cbebf63f4`; fork pre-patch blob `c1ed294e8ff9ca2f120a8e5f0107117236876e79`.
+- **Patch commits:** `54566a7d558f1fc0711d76266249d581318a260e`; tests `e3f3e4570a3a5e7aa20467dfae87829323fc49db`; latest source blob `a0b08f71de564e924c46c6f96b8a8ff102817f66`.
+- **Completed:** cache root validation; non-symlink cache-hit check; exclusive partial reservations for PNG/video/audio/mux outputs; Unix regression tests defined.
+- **Not completed:** tests/build/clippy/fmt/runtime; Windows runtime validation; elimination of writer-reopen TOCTOU; parent-component confinement.
+- **Next queue:** audit `Tripwire` marker writes and remaining host filesystem sinks; inspect `concat-log` output creation and project-derived audio/video path writers.

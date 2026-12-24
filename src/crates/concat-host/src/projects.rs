@@ -150,16 +150,33 @@ pub fn create(
     let root = Path::new(location).join(folder_name(name));
     let manifest = root.join(MANIFEST);
 
-    // Any name counts as an existing project - a legacy folder must be
-    // just as safe from being clobbered as a new one.
+    // Any existing entry at the destination is refused, not just a
+    // recognized project. A pre-existing folder may contain symlinks (for
+    // example assets/) that later template copies would otherwise follow.
     if is_project(&root) {
         return Err(format!(
             "a Concat project already exists at {}",
             root.display()
         ));
     }
+    match std::fs::symlink_metadata(&root) {
+        Ok(_) => {
+            return Err(format!(
+                "a folder already exists at {}",
+                root.display()
+            ));
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(format!("could not inspect {}: {error}", root.display()));
+        }
+    }
 
-    std::fs::create_dir_all(&root)
+    std::fs::create_dir_all(location)
+        .map_err(|error| format!("could not create {}: {error}", location))?;
+    // create_dir (not create_dir_all) makes the no-pre-existing-root rule
+    // atomic with respect to another entry appearing after the check.
+    std::fs::create_dir(&root)
         .map_err(|error| format!("could not create {}: {error}", root.display()))?;
 
     // Settings only: a fresh project has no edit yet. The full document -

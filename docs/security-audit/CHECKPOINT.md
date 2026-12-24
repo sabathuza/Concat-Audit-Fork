@@ -113,3 +113,10 @@ Newly documented:
 Do not treat these main-branch observations as confirmed properties of the v0.2.14 APK until the tagged source is independently retrieved and compared.
 
 Latest audit documentation commit: `0639554772d62f49a5e90607da217f9317c450b7`.
+
+
+## Critical source-scope correction (2026-12-24)
+
+The exact `v0.2.14` tag tree was subsequently resolved. It does not contain `account.rs` or `packs.rs`; those files belong to current upstream `main`, not the audited APK's tagged source tree. Earlier account/Hub and pack-ingestion findings are therefore current-main-only until re-audited at the tag. The tag commit `ef21b1520bb72fd49f6db26191f80784f0ab491f` is reported by GitHub as unsigned (`verified: false`). Exact-tag network files include `concat-host/src/net.rs` and `route.rs`; exact-tag MCP files include `concat-server/src/lib.rs` and `discovery.rs`. See the correction and blob identifiers in `01-FOLLOWUP-SOURCE-REVIEW.md`.
+
+This correction supersedes any implication that current-main `account.rs`/`packs.rs` behavior was verified in APK v0.2.14. Release-specific audit status for those areas is now **NOT VERIFIED** pending source-path/call-site review at the exact tag.

@@ -740,12 +740,18 @@ impl Api {
     pub fn open(&mut self, path: &str) -> Result<EditorView, ApiError> {
         // Opening claims a project lock and creates a writable session.
         // Treat it as a write-capable operation, not an unrestricted read.
+        // Check the caller's spelling first (including rejecting parent
+        // components), then canonicalize and check again so sessions and
+        // lock paths do not retain an in-root symlink alias.
         self.writable(path)?;
-        let key = key_of(path);
+        let canonical = resolved(Path::new(path));
+        let canonical = canonical.to_string_lossy().into_owned();
+        self.writable(&canonical)?;
+        let key = key_of(&canonical);
         if let Some(session) = self.sessions.get(&key) {
             return Ok(view_of(session, None));
         }
-        let info = projects::open(path).map_err(ApiError::failed)?;
+        let info = projects::open(&canonical).map_err(ApiError::failed)?;
         self.adopt(info)
     }
 

@@ -1948,3 +1948,27 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 - `src/crates/concat/src/lib.rs` forwards Wayland dropped paths to the same `MediaMsg::Import` route. `src/crates/concat/src/panes/media_bin.rs` iterates the full path vector and collects one probe result per path without a batch-count limit. The native desktop `DropHandler.pending` also accumulates dropped paths before dispatch. This is a local drag/drop resource-exhaustion hardening area; it requires a local drop/provider interaction, and no memory exhaustion or hang was reproduced.
 - Classification remains **LOCAL USER-MEDIATED RESOURCE-EXHAUSTION / HARDENING CANDIDATE**, not a confirmed exploitable vulnerability. The clearest missing controls are a cumulative URI-list byte cap, maximum URI count and per-path length, one absolute receive deadline, and a maximum imported-file batch size. Rejection should be explicit and avoid partially importing an oversized batch.
 - No source patch, unit test execution, Wayland compositor reproduction, desktop runtime test, or build was performed.
+
+
+### Follow-up: desktop batch import and FFmpeg network-capability review — 2026-12-24
+
+#### Desktop import batch
+- Current fork source: `src/crates/concat/src/panes/media_bin.rs`, blob `c38e9866cba875ffe33e8fe7ed4a0906565f25d2`.
+- `MediaMsg::Import(Vec<PathBuf>)` accepts the full vector. The handler spawns one worker and maps `media::probe()` over every path, collects all results into a vector, then applies all successful imports as one batch. No maximum path count, aggregate byte budget, per-file probe deadline, or bounded concurrency/batch chunking is visible in this handler.
+- Desktop import sources include filtered Import Media dialog, unfiltered File > Import action, and platform drag/drop forwarding. This confirms the unbounded batch reaches the probe layer from ordinary user-mediated desktop UI.
+- Classification remains **LOCAL USER-MEDIATED RESOURCE-EXHAUSTION / HARDENING CANDIDATE**. It is not a demonstrated denial of service; actual impact depends on file count, file contents, available memory/CPU, and the worker executor.
+- Recommendation: cap count and aggregate estimated bytes at the UI/host boundary; process bounded chunks with cancellation and an overall deadline; reject over-limit batches clearly. Keep separate limits for SVG parsing and FFmpeg probing.
+
+#### FFmpeg network-capability review
+- Current fork Android build script: `src/scripts/ffmpeg-mobile.sh`, blob `4ac23b9a46df8827d0f299a00fcbdcebf8c8a967`. It pins FFmpeg 8.1.4 by default and does not pass `--disable-network`, `--disable-protocols`, a protocol allowlist, or `--disable-demuxers` to configure.
+- Current fork macOS build script: `src/scripts/ffmpeg-macos.sh`, blob `3e13b2414e349cdae279c71aad92c5d1205cba0a`. It likewise does not disable network protocols or demuxers.
+- `src/crates/concat-media/src/probe.rs`, blob `07725809d8f56e044b1bbb9c452d1111393d8d43`, passes the supplied path directly to `ffmpeg::format::input(&drawn)`; no explicit `protocol_whitelist`, network-disable option, interrupt callback, or probe deadline is visible at this call.
+- Desktop File > Import passes no extension filter (`src/crates/concat/src/lib.rs)); media import calls `MediaMsg::Import` and then `concat_host::media::probe`. Thus an arbitrary local playlist/container path can reach FFmpeg's format probing through a normal user action.
+- FFmpeg's official protocol documentation says all supported protocols are enabled by default unless disabled at build time, and documents `protocol_whitelist`; its format documentation says demuxers are enabled by default unless disabled. Sources consulted: FFmpeg Protocols Documentation and Formats Documentation (web refs `turn701364search0`, `turn701364search6`).
+- Finding ID: `MEDIA-FFMPEG-REMOTE-RESOURCE-001`.
+- Classification: **USER-MEDIATED NETWORK-ACCESS / SSRF CANDIDATE; NOT CONFIRMED**. A malicious playlist selected by the user may cause FFmpeg to request referenced network resources during probe, depending on demuxer/protocol behavior and build. This could include unintended internal endpoints, but no request to localhost/private networks, redirect behavior, or data exfiltration has been demonstrated. A user must first select/drop the crafted local file; no remote attacker-to-import route has been established.
+- Android UI's reviewed audio picker uses `OpenMultipleDocuments()` with `audio/*`, while visual picker is image/video only; normal Android picker reachability for playlist files remains unconfirmed. The Android build's protocol capability alone does not establish Android UI reachability.
+- Required validation before reporting as vulnerability: use a controlled local HTTP listener and a harmless test playlist referencing only that listener; import it through the desktop unfiltered File > Import path; observe whether probe sends a request; record exact FFmpeg build/protocols; then test redirect handling only against controlled endpoints. Do not probe real internal/private targets.
+- Recommended mitigation: explicitly restrict protocols for untrusted media probe (typically local file only unless remote media is a deliberate feature), restrict demuxers where compatible, set an interrupt/deadline and size limits, and add regression tests for nested playlist references. Validate compatibility with legitimate media formats before enforcing.
+- No runtime network request test, SSRF reproduction, exploit PoC, patch, build, or test was performed.
+

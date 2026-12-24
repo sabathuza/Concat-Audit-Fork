@@ -1097,6 +1097,31 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn create_refuses_a_preexisting_destination_with_an_assets_symlink() {
+        use std::os::unix::fs::symlink;
+
+        let location = scratch("create-existing-destination");
+        let outside = scratch("create-outside");
+        let root = Path::new(&*location).join("Project");
+        std::fs::create_dir_all(&root).expect("pre-existing project folder");
+        let victim = Path::new(&*outside).join("asset.bin");
+        std::fs::write(&victim, b"outside content").expect("victim");
+        symlink(&*outside, root.join("assets")).expect("assets symlink");
+
+        let error = create(&location, "Project", 1280, 720, 25, 1, [0, 0, 0, 255])
+            .expect_err("existing destination must be refused");
+        assert!(error.contains("folder already exists"), "{error}");
+        assert_eq!(std::fs::read(&victim).expect("victim remains"), b"outside content");
+        assert!(
+            std::fs::symlink_metadata(root.join("assets"))
+                .expect("symlink remains")
+                .file_type()
+                .is_symlink()
+        );
+    }
+
     /// A document with `lanes` more lanes than a fresh timeline's, to tell
     /// two captures apart by.
     fn document_with(lanes: usize) -> concat_doc::Document<concat_doc::model::Model> {

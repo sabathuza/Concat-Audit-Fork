@@ -825,7 +825,7 @@ mod tests {
         );
         assert_eq!(configured_base(Some("http://hub.example.test")), HUB);
         assert_eq!(configured_base(Some("ftp://hub.example.test")), HUB);
-        assert_eq!(configured_base(Some("https://")), "https:");
+        assert_eq!(configured_base(Some("https://")), HUB);
         assert_eq!(configured_base(None), HUB);
     }
 

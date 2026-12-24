@@ -1516,3 +1516,14 @@ REVERSE follow-up: `5405a2f9ad76c8d71a4c361ed6b5f8491529e8be` reserves mux outpu
 - **Completed:** regular-file/symlink/reparse-point checks before credential read; Unix regression test defined.
 - **Not completed:** upstream provenance search, tests/build/fmt/runtime, parent config directory and concurrent replacement hardening.
 - **Next queue:** inspect remaining app-layer and host filesystem callsites; determine whether the token-store read behavior exists under another upstream module name.
+
+
+## Checkpoint — 2026-12-24 — PREFERENCES-STAGING-SYMLINK-001
+
+- **Status:** `K:50-1-0-1-0` — source finding confirmed against upstream and fork pre-patch; remediation and tests committed; verification pending.
+- **Finding:** `PREFERENCES-STAGING-SYMLINK-001`; settings staging writes followed links and settings loading read linked files.
+- **Evidence:** upstream `jub0t/Concat@v0.2.14` blob `0f534b2ac13d28a53838d5e855b86c262325c808`; fork pre-patch blob `2656e05ac2ac885431d8a2b41f1de7d31c7fb816`.
+- **Patch commits:** `3ee03464b456052e7c96fd9c2f1249d854741411`; tests `b5d608fdc71d97139435e3feeadc8f926d5fa1d8`; latest source blob `c252e79ee54dee3c51cb95800c681675a50298d4`.
+- **Completed:** config directory validation; settings-file symlink rejection; exclusive staging creation; Unix regression tests defined.
+- **Not completed:** tests/build/clippy/fmt/runtime; Windows runtime validation; parent path and concurrent replacement hardening.
+- **Next queue:** continue app-layer filesystem inventory; inspect preset/font reads and project-open/import path handling; review all changes together once a toolchain is available.

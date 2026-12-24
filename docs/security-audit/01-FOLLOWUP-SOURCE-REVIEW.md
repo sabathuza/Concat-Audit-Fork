@@ -649,3 +649,6 @@ Upstream `jub0t/Concat@v0.2.14` `reverse.rs` blob `92dfad2ac225d89e16e10ece2dbe9
 ## 47. PLAYBACK-PCM-CACHE-SYMLINK-001 — decoded audio cache
 
 Upstream `jub0t/Concat@v0.2.14` `playback.rs` blob `68109026949037ac22880ae600c257001e3ccee2` matches fork pre-patch. `decode()` followed symlink cache hits and wrote predictable `{key}.wav.decoding` with `File::create`; `sweep_plan()` traversed cache directories and `Pcm::open()` followed final symlinks. Fork commits `603aca897ba61fe2f03db9b01145a56af01740da`, `58771a3e449c7992f0dd8b76d6ba8e8ed3af7557`, and `5065bccd5c0bdb813ea92e473c9a5d328e595c3e`; latest blob `e77234c9ba3b6a9a6196e449427c3a2a90598461`. Unique create-new temporaries and cache-chain/file checks are source-level only; tests/build/runtime not run.
+
+
+PLAYBACK follow-up: `ddea75f887c874e5d9d44116ca5209a72d74ef2d` changes the exclusive temporary helper to return typed I/O errors; collision handling now uses `ErrorKind::AlreadyExists`. Latest `playback.rs` blob `1c1cabf8bc95396fb6b444bfa85f3d509d794908`. Tests/build/runtime not run.

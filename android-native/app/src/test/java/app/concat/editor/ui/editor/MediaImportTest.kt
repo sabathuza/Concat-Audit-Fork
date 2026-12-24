@@ -154,7 +154,7 @@ class MediaImportTest {
     }
 
     @Test
-    fun cancelledAdoptionRemovesTheCopiedFile() = runBlocking {
+    fun cancelledAdoptionPreservesTheFileBecauseCommitMayHaveSucceeded() = runBlocking {
         val directory = Files.createTempDirectory("concat-media-import-test").toFile()
         try {
             val file = copyToMediaDirectory("content".byteInputStream(), directory, "clip.mp4")
@@ -166,7 +166,8 @@ class MediaImportTest {
             } catch (expected: kotlinx.coroutines.CancellationException) {
                 assertEquals("cancelled", expected.message)
             }
-            assertTrue(directory.listFiles().orEmpty().isEmpty())
+            assertTrue("a cancelled native adoption may already have committed; preserve its source file", file.exists())
+            assertEquals("content", file.readText())
         } finally {
             directory.deleteRecursively()
         }

@@ -157,6 +157,80 @@ impl Drop for Job {
     }
 }
 
+/// The directory chain from a job cache folder back through its project cache root.
+fn tripwire_directory_chain(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut chain = Vec::new();
+    let mut current = dir;
+    chain.push(current.to_path_buf());
+    while current.file_name().and_then(|name| name.to_str()) != Some("cache") {
+        let Some(parent) = current.parent() else {
+            break;
+        };
+        if parent == current {
+            break;
+        }
+        current = parent;
+        chain.push(current.to_path_buf());
+    }
+    chain.reverse();
+    chain
+}
+
+fn real_tripwire_directory(dir: &std::path::Path) -> bool {
+    let Ok(metadata) = std::fs::symlink_metadata(dir) else {
+        return false;
+    };
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes() & 0x400 != 0 {
+            return false;
+        }
+    }
+    true
+}
+
+fn safe_tripwire_directory(dir: &std::path::Path) -> bool {
+    tripwire_directory_chain(dir)
+        .iter()
+        .all(|component| real_tripwire_directory(component))
+}
+
+fn ensure_tripwire_directory(dir: &std::path::Path) -> Result<(), String> {
+    for component in tripwire_directory_chain(dir) {
+        match std::fs::symlink_metadata(&component) {
+            Ok(metadata) => {
+                if !metadata.is_dir() || metadata.file_type().is_symlink() {
+                    return Err(format!("refusing linked or non-directory job marker folder {}", component.display()));
+                }
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::MetadataExt;
+                    if metadata.file_attributes() & 0x400 != 0 {
+                        return Err(format!("refusing reparse-point job marker folder {}", component.display()));
+                    }
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::create_dir(&component)
+                    .map_err(|error| format!("could not create {}: {error}", component.display()))?;
+            }
+            Err(error) => return Err(format!("{}: {error}", component.display())),
+        }
+    }
+    Ok(())
+}
+
+fn regular_tripwire_file(path: &std::path::Path) -> bool {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    metadata.is_file() && !metadata.file_type().is_symlink()
+}
+
 /// A file that says a job is running on the folder it names, removed
 /// when the job ends by any road the process survives: done, failed,
 /// cancelled. Left behind, it says the process died inside the job.
@@ -169,6 +243,7 @@ impl Drop for Job {
 /// when the person asks for it anew.
 pub struct Tripwire {
     path: std::path::PathBuf,
+    armed: bool,
 }
 
 impl Tripwire {
@@ -178,11 +253,33 @@ impl Tripwire {
     /// be written to gets no mark, and the job runs unguarded.
     pub fn arm(dir: &std::path::Path) -> Tripwire {
         let path = dir.join(Self::FILE);
-        let _ = std::fs::create_dir_all(dir);
-        if let Err(error) = std::fs::write(&path, std::process::id().to_string()) {
-            log::warn!("could not mark {} as running: {error}", dir.display());
-        }
-        Tripwire { path }
+        let armed = match ensure_tripwire_directory(dir) {
+            Ok(()) => match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
+                Ok(mut file) => match std::io::Write::write_all(
+                    &mut file,
+                    std::process::id().to_string().as_bytes(),
+                ) {
+                    Ok(()) => true,
+                    Err(error) => {
+                        log::warn!("could not write job marker {}: {error}", path.display());
+                        false
+                    }
+                },
+                Err(error) => {
+                    log::warn!("could not create job marker {} exclusively: {error}", path.display());
+                    false
+                }
+            },
+            Err(error) => {
+                log::warn!("could not mark {} as running: {error}", dir.display());
+                false
+            }
+        };
+        Tripwire { path, armed }
     }
 
     /// The mark's own file.
@@ -193,7 +290,13 @@ impl Tripwire {
     /// Takes the mark off `dir`, for a job the person has asked to be
     /// tried again.
     pub fn clear(dir: &std::path::Path) {
-        let _ = std::fs::remove_file(dir.join(Self::FILE));
+        if !safe_tripwire_directory(dir) {
+            return;
+        }
+        let path = dir.join(Self::FILE);
+        if std::fs::symlink_metadata(&path).is_ok() {
+            let _ = std::fs::remove_file(path);
+        }
     }
 
     /// Whether a job on `dir` was running when its process died: the mark
@@ -202,7 +305,14 @@ impl Tripwire {
     /// running, not as a death. Only meaningful while no job on `dir` is
     /// running in this process.
     pub fn tripped(dir: &std::path::Path) -> bool {
-        let Ok(text) = std::fs::read_to_string(dir.join(Self::FILE)) else {
+        if !safe_tripwire_directory(dir) {
+            return false;
+        }
+        let path = dir.join(Self::FILE);
+        if !regular_tripwire_file(&path) {
+            return false;
+        }
+        let Ok(text) = std::fs::read_to_string(path) else {
             return false;
         };
         match text.trim().parse::<u32>() {
@@ -215,7 +325,12 @@ impl Tripwire {
 
 impl Drop for Tripwire {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
+        if self.armed
+            && self.path.parent().is_some_and(safe_tripwire_directory)
+            && regular_tripwire_file(&self.path)
+        {
+            let _ = std::fs::remove_file(&self.path);
+        }
     }
 }
 

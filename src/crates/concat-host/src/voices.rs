@@ -120,6 +120,19 @@ fn is_real_directory(path: &Path) -> bool {
     true
 }
 
+/// True only for a regular file entry, never a symlink or reparse point.
+fn is_regular_file(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else { return false };
+    if !metadata.is_file() || metadata.file_type().is_symlink() { return false; }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 { return false; }
+    }
+    true
+}
+
 /// Creates the voice root without accepting a pre-existing link.
 fn ensure_voice_directory(dir: &Path) -> Result<(), String> {
     if is_real_directory(dir) { return Ok(()); }
@@ -152,14 +165,22 @@ pub fn list(dir: &Path) -> Vec<SavedVoice> {
         .filter_map(|entry| {
             let folder = entry.path();
             if !entry.file_type().ok()?.is_dir() || !is_real_directory(&folder) { return None; }
-            let bytes = std::fs::read(folder.join("voice.json")).ok()?;
+            let manifest = folder.join("voice.json");
+            if !is_regular_file(&manifest) { return None; }
+            let bytes = std::fs::read(manifest).ok()?;
             let mut voice: SavedVoice = serde_json::from_slice(&bytes).ok()?;
+            let folder_name = folder.file_name()?.to_string_lossy();
+            if voice.id != folder_name || !is_regular_file(&folder.join("sample.wav")) {
+                return None;
+            }
+            voice.picture = voice.picture.filter(|file| {
+                !file.is_empty()
+                    && !file.contains(['/', '\\', ':'])
+                    && Path::new(file).file_name().is_some_and(|name| name == file)
+                    && is_regular_file(&folder.join(file))
+            });
             voice.dir = folder;
-            let plain = voice
-                .picture
-                .as_deref()
-                .is_none_or(|file| Path::new(file).file_name().is_some_and(|name| name == file));
-            (plain && voice.sample().is_file()).then_some(voice)
+            Some(voice)
         })
         .collect();
     voices.sort_by(|a, b| b.created.cmp(&a.created).then_with(|| a.name.cmp(&b.name)));
@@ -460,6 +481,47 @@ mod tests {
         );
         remove(&listed[0]).unwrap();
         assert!(list(&dir.join("voices")).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn voice_listing_never_reads_symlinked_metadata_sample_or_picture() {
+        use std::os::unix::fs::symlink;
+        let dir = scratch("voice-file-links");
+        let library = dir.join("voices");
+        std::fs::create_dir(&library).expect("library");
+        let outside = dir.join("outside");
+        std::fs::create_dir(&outside).expect("outside");
+
+        let external_manifest = outside.join("voice.json");
+        std::fs::write(&external_manifest, br#"{"id":"metadata-link","name":"External"}"#).expect("manifest");
+        let metadata_link = library.join("metadata-link");
+        std::fs::create_dir(&metadata_link).expect("voice folder");
+        symlink(&external_manifest, metadata_link.join("voice.json")).expect("manifest symlink");
+        std::fs::write(metadata_link.join("sample.wav"), b"sample").expect("sample");
+
+        let sample_link = library.join("sample-link");
+        std::fs::create_dir(&sample_link).expect("sample voice");
+        std::fs::write(sample_link.join("voice.json"), br#"{"id":"sample-link","name":"External"}"#).expect("voice json");
+        let external_sample = outside.join("sample.wav");
+        std::fs::write(&external_sample, b"external audio").expect("external sample");
+        symlink(&external_sample, sample_link.join("sample.wav")).expect("sample symlink");
+
+        let picture_link = library.join("picture-link");
+        std::fs::create_dir(&picture_link).expect("picture voice");
+        std::fs::write(picture_link.join("voice.json"), br#"{"id":"picture-link","name":"Picture","picture":"picture.png"}"#).expect("voice json");
+        std::fs::write(picture_link.join("sample.wav"), b"local sample").expect("local sample");
+        let external_picture = outside.join("picture.png");
+        std::fs::write(&external_picture, b"external picture").expect("external picture");
+        symlink(&external_picture, picture_link.join("picture.png")).expect("picture symlink");
+
+        let listed = list(&library);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, "picture-link");
+        assert!(listed[0].picture.is_none(), "linked picture is not exposed");
+        assert_eq!(std::fs::read(&external_sample).expect("sample remains"), b"external audio");
+        assert_eq!(std::fs::read(&external_picture).expect("picture remains"), b"external picture");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

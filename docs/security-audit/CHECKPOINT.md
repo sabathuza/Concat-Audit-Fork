@@ -984,3 +984,17 @@ Latest relevant commits:
 - MCP warning source documentation: fee2b6cfef25e2f76ba2807fb05392a5faaaf561, 68fc79048ad2bc34bb84073392f7def2e2f37b99
 
 **Execution status:** GitHub reports all seven workflows active but `/actions/runs` currently returns `total_count: 0`. No Rust, Kotlin, Gradle, emulator, APK, or GPU test result is available. All committed code fixes remain unverified until CI/build/test execution. The upstream v0.2.14 release is unchanged.
+
+### Additional MCP root-normalization edge (2026-12-24)
+
+While reviewing the new enforcement code, a further edge was identified: `restrict_writes_to()` previously stored a `PathBuf("")` unchanged when canonicalization failed. An empty path is not a meaningful confined root and can act as a prefix for unrelated paths in component-based path checks. Relative non-existent roots also remained relative while request paths are canonicalized/absolute, causing confusing false refusals.
+
+Fork/main remediation:
+- Empty root entries are normalized to the process current directory, never kept as an empty prefix.
+- Relative roots are resolved against current working directory.
+- Non-existent final path components are normalized through the existing-ancestor resolver, preserving intended future roots.
+- Added unit tests for empty-root normalization and relative non-existent-root resolution.
+
+Commits: dd7f268ca8434026db761a3cef01732011c1d95b (implementation), cee75422590f3cbf0b772ce4ea4aabe8a35b5d2c (tests).
+
+No Rust build/test execution has been performed. This closes the source-level empty-PathBuf prefix edge in the fork only, pending tests. The exact upstream v0.2.14 source remains unpatched.

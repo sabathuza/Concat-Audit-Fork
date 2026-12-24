@@ -625,3 +625,42 @@ This correction supersedes any implication that current-main `account.rs`/`packs
 6. Continue Windows discovery ACL and concurrent-instance checks; no Windows runner/device test was run.
 
 - No source code, tests, or workflow files were changed in this review. No build, unit test, Android device test, or GPU runtime test was run.
+
+
+## Additional review — 2026-12-24 (WIB), shader loop guard and Android URI import
+
+### Shader loop-termination guard — confirmed static-analysis gap
+- Sources: `src/crates/concat-effects/src/shader.rs` (current fork/main; blob `5fd17f045277b8ce303a4a09ac9f7c9cbe782b33`), `src/crates/concat-effects/src/manifest.rs` (blob `337c6ea53aed461435784f2b85aa3d4daa4b9670`), `src/Cargo.lock`.
+- The shader compiler calls `budget(&module, entry, passes.len())` after Naga WGSL parsing and validation. Thus the loop guard is active on the compile/load path, not dead code.
+- `bounded()` accepts a Naga Loop if either `break_if` exists or `breaks(body)` returns true. `breaks()` returns true if it finds any syntactic Break anywhere under a Block, If, or Switch, without proving that the branch can execute or that every path reaches the break.
+- Therefore the current check establishes only that a possible syntactic exit exists, not that the loop is guaranteed to terminate. A loop with a break under a condition that can remain false indefinitely, or a `break if` condition that may never become true, can pass this check. This defeats the stated guarantee that community shaders cannot contain a non-terminating loop. This is a **confirmed validation weakness by source inspection**; no GPU hang or device-wide impact has been reproduced.
+- Naga and wgpu are both locked at 30.0.1. The compiler uses all validation flags and empty optional capabilities, but those checks validate WGSL semantics/capabilities, not a finite execution-time budget.
+- Existing tests reject obvious infinite loops and accept a loop whose counter reaches a break, but do not test a conditional break that is unreachable or a `break if` that never becomes true.
+- Proposed hardening (not implemented): do not treat arbitrary conditional exits as proof of bounded execution. Either restrict accepted loops to statically provable finite iteration patterns, reject general `loop` constructs, or introduce a separately enforceable execution budget if the GPU API/runtime supports one. Add regression cases for a break hidden behind a condition that can stay false and for a false `break if`. Do not claim a GPU timeout/fuel mechanism exists until verified.
+- Finding: `SHADER-LOOP-001` — **confirmed shader validation weakness / potential GPU hang or severe rendering stall**. Severity remains provisional pending a controlled test on a disposable device and impact characterization. Treat third-party effect packages as untrusted until fixed.
+
+### Android media import — URI permission handling is simpler than a persisted grant
+- Sources: `android-native/app/src/main/java/app/concat/editor/ui/editor/EditorViewModel.kt` (blob `99bb9ac27a58081e935d4da09f2f7b9948f4a6f2`), `android-native/app/src/main/java/app/concat/editor/ConcatApplication.kt` (blob `9d6c2fdc47ec40041d6054243407a29fdf63bad9`).
+- The picker URI is read with `ContentResolver.openInputStream()` and copied to `filesDir/media/` using a per-pick timestamp-prefixed filename. The engine then works with the app-owned file path, not the provider URI.
+- The inspected import path does not call `takePersistableUriPermission` or `releasePersistableUriPermission`. Since it copies the selected content while the URI is available, persistent URI access is not needed for this path. This narrows the prior open question: persisted-grant lifecycle is not part of the reviewed `copyIn()` flow.
+- SubRip import deletes its temporary copied file in a `finally` block. General media copies in `filesDir/media/` are intentionally retained for project use; a complete lifecycle/cleanup audit of those files is still open.
+- `copyIn()` streams until EOF without an explicit byte ceiling in this method. A very large or unbounded document-provider stream could consume substantial private storage. This is a **resource-boundary review item**, not a confirmed exploitable vulnerability: upstream picker behavior, provider trust, engine-side limits, and intended support for large video files must be considered before imposing a cap.
+- No runtime test of malicious/custom document providers, process death during copy, or storage exhaustion was run.
+
+### Additional source-control facts
+- `src/Cargo.lock` pins `ureq 2.12.1` (SHA-256 package checksum `02d1a66277ed75f640d608235660df48c8e3c19f3b4edb6a263315626cc3c01d`) and also contains a separate `ureq 3.4.1` dependency. The Concat host's `net.rs` uses the 2.x AgentBuilder API. This identifies the exact locked version for the still-open redirect review; behavior was not inferred from the lockfile.
+- The app's `mediaDir` is `filesDir/media`, i.e. internal app-private storage. Export cache and imported media therefore have different lifecycles: export copies under cache are cache-retained, while imported media under files are persistent app data until the app/project cleanup removes them.
+
+## Findings register update
+- `SHADER-LOOP-001` — confirmed: syntactic-break test is insufficient to prove loop termination; potential denial of service through an unbounded shader loop. No runtime reproduction yet.
+- `ANDROID-URI-002` — refined: current media import copies URI data into app-private files and does not persist URI grants; no persistable-grant cleanup issue identified in this path.
+- `ANDROID-IMPORT-SIZE-001` — open resource-boundary item: `copyIn()` has no explicit per-file byte limit in the inspected method; determine whether safe caps/stream cancellation are appropriate without breaking legitimate large media imports.
+
+## Next queue (updated)
+1. Design and add regression tests for the shader loop-guard weakness; determine the safest compatibility-preserving policy before changing production code. Run targeted tests/build in an environment with the repo checkout before any patch is committed.
+2. Inspect shader package installation/import size limits and whether untrusted shader compilation itself is bounded by input-size/time limits.
+3. Audit Android media import lifecycle: where `filesDir/media` items are deleted, whether project references protect active assets, and whether partial copies are cleaned on failure/cancellation.
+4. Consider streaming byte limits and cancellation for document-provider imports; first measure existing supported media sizes and inspect engine limits.
+5. Verify exact ureq 2.12.1 redirect semantics from crate source or isolated tests; include HTTPS downgrade and cross-origin Authorization behavior.
+6. Continue verifying server UI non-loopback warning/confirmation and Windows discovery-file ACL/race behavior.
+7. No application code, workflow, or test files were changed in this review. No build, unit test, Android device test, or GPU runtime test was run.

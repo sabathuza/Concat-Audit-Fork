@@ -669,3 +669,10 @@ REVERSE follow-up: `5405a2f9ad76c8d71a4c361ed6b5f8491529e8be` moves mux-output r
 Fork source review found `Store::File::load()` reading the configured token path with `read_to_string()` without rejecting a final-component symlink. The save path already used the exclusive private-write helper, but the load path could treat another readable local file as a credential and send it on a later authenticated request. Upstream v0.2.14 provenance was not established in this pass because the same `account.rs` path was not present upstream and no equivalent module was located.
 
 Fork remediation: `3e3f9f57111ec4f1650f088e73ef03ae62bd89c1` rejects linked/non-regular token entries and Windows reparse points; adds Unix regression test for a symlinked token file. Latest `account.rs` blob `50803fdd403cd5a7ad58d18a15a8435f409dbec1`. Source/test definitions only; parent config symlinks and concurrent replacement remain limitations; tests/build/runtime not run.
+
+
+## 50. PREFERENCES-STAGING-SYMLINK-001 — preferences save/load paths
+
+Upstream `jub0t/Concat@v0.2.14` `src/crates/concat/src/prefs.rs` blob `0f534b2ac13d28a53838d5e855b86c262325c808` and fork pre-patch blob `2656e05ac2ac885431d8a2b41f1de7d31c7fb816` contain the same issue. `save_reading()` wrote a predictable PID-based `.part` file through `write_private()`, whose `create(true).truncate(true)` followed symlinks/hard links; the config directory was not validated. `load_reading()` followed a symlinked settings file.
+
+Fork commits: `3ee03464b456052e7c96fd9c2f1249d854741411` adds directory/file checks and exclusive staging creation; `b5d608fdc71d97139435e3feeadc8f926d5fa1d8` adds Unix regression tests for staging, config-root, and settings-file symlinks. Latest `prefs.rs` blob `c252e79ee54dee3c51cb95800c681675a50298d4`. Source/test definitions only; not executed. Parent config path and concurrent replacement remain limitations.

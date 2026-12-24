@@ -107,9 +107,43 @@ pub fn dir_in(dirs: &AppDirs) -> PathBuf {
     dirs.library().join("voices")
 }
 
+/// True only for an ordinary directory entry, not a symlink or reparse point.
+fn is_real_directory(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else { return false };
+    if !metadata.is_dir() || metadata.file_type().is_symlink() { return false; }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 { return false; }
+    }
+    true
+}
+
+/// Creates the voice root without accepting a pre-existing link.
+fn ensure_voice_directory(dir: &Path) -> Result<(), String> {
+    if is_real_directory(dir) { return Ok(()); }
+    match std::fs::symlink_metadata(dir) {
+        Ok(_) => return Err(format!("refusing non-directory voice library {}", dir.display())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("could not inspect voice library {}: {error}", dir.display())),
+    }
+    let parent = dir.parent().ok_or_else(|| format!("invalid voice library path {}", dir.display()))?;
+    std::fs::create_dir_all(parent)
+        .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
+    std::fs::create_dir(dir)
+        .or_else(|error| {
+            if error.kind() == std::io::ErrorKind::AlreadyExists && is_real_directory(dir) { Ok(()) } else { Err(error) }
+        })
+        .map_err(|error| format!("could not create voice library {}: {error}", dir.display()))?;
+    if !is_real_directory(dir) { return Err(format!("refusing non-directory voice library {}", dir.display())); }
+    Ok(())
+}
+
 /// Every saved voice in `dir`, newest first. A folder without its sample
 /// or its `voice.json` is not a voice and is left out.
 pub fn list(dir: &Path) -> Vec<SavedVoice> {
+    if !is_real_directory(dir) { return Vec::new(); }
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -117,6 +151,7 @@ pub fn list(dir: &Path) -> Vec<SavedVoice> {
         .flatten()
         .filter_map(|entry| {
             let folder = entry.path();
+            if !entry.file_type().ok()?.is_dir() || !is_real_directory(&folder) { return None; }
             let bytes = std::fs::read(folder.join("voice.json")).ok()?;
             let mut voice: SavedVoice = serde_json::from_slice(&bytes).ok()?;
             voice.dir = folder;
@@ -182,13 +217,13 @@ pub fn save(
         crate::media::fnv1a(format!("{name}|{created}|{}", source.display()).as_bytes())
             & 0xffff_ffff_ffff
     );
+    ensure_voice_directory(dir)?;
     let folder = dir.join(&id);
-    // Written into a staging folder and renamed, so a voice half-saved is
-    // never listed.
+    // Reserve a fresh staging directory atomically; never remove or follow
+    // a pre-existing predictable staging path.
     let staging = dir.join(format!(".staging-{id}"));
-    let _ = std::fs::remove_dir_all(&staging);
-    std::fs::create_dir_all(&staging)
-        .map_err(|error| format!("could not create {}: {error}", staging.display()))?;
+    std::fs::create_dir(&staging)
+        .map_err(|error| format!("could not reserve {}: {error}", staging.display()))?;
     let written = (|| {
         std::fs::write(staging.join("sample.wav"), wav(&samples, SAMPLE_RATE))
             .map_err(|error| format!("could not write the voice: {error}"))?;
@@ -309,6 +344,10 @@ fn densest(levels: &[f32], window: usize) -> usize {
 
 /// Deletes a saved voice's folder.
 pub fn remove(voice: &SavedVoice) -> Result<(), String> {
+    let parent = voice.dir.parent().ok_or_else(|| "invalid voice folder".to_owned())?;
+    if !is_real_directory(parent) || !is_real_directory(&voice.dir) {
+        return Err(format!("refusing non-directory voice folder {}", voice.dir.display()));
+    }
     match std::fs::remove_dir_all(&voice.dir) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -421,6 +460,47 @@ mod tests {
         );
         remove(&listed[0]).unwrap();
         assert!(list(&dir.join("voices")).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn voice_library_refuses_a_symlinked_root_for_listing_and_saving() {
+        use std::os::unix::fs::symlink;
+        let dir = scratch("library-link");
+        let outside = dir.join("outside");
+        std::fs::create_dir(&outside).expect("outside");
+        let source = dir.join("take.wav");
+        std::fs::write(&source, wav(&tone(2.0, 0.5), SAMPLE_RATE)).expect("source");
+        let library = dir.join("voices");
+        symlink(&outside, &library).expect("voice library symlink");
+        assert!(list(&library).is_empty());
+        assert!(save(&library, "Narrator", &source, 0.0, None, None).is_err());
+        assert!(std::fs::read_dir(&outside).expect("outside").next().is_none());
+        assert!(library.symlink_metadata().expect("link").file_type().is_symlink());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn voice_save_does_not_follow_a_preexisting_staging_symlink() {
+        use std::os::unix::fs::symlink;
+        let dir = scratch("staging-link");
+        let library = dir.join("voices");
+        std::fs::create_dir(&library).expect("library");
+        let outside = dir.join("outside");
+        std::fs::create_dir(&outside).expect("outside");
+        let victim = outside.join("victim");
+        std::fs::write(&victim, b"keep").expect("victim");
+        let source = dir.join("take.wav");
+        std::fs::write(&source, wav(&tone(2.0, 0.5), SAMPLE_RATE)).expect("source");
+        let created = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("clock").as_secs();
+        let id = format!("{:012x}", crate::media::fnv1a(format!("Narrator|{created}|{}", source.display()).as_bytes()) & 0xffff_ffff_ffff);
+        let staging = library.join(format!(".staging-{id}"));
+        symlink(&outside, &staging).expect("staging symlink");
+        assert!(save(&library, "Narrator", &source, 0.0, None, None).is_err());
+        assert_eq!(std::fs::read(&victim).expect("victim remains"), b"keep");
+        assert!(staging.symlink_metadata().expect("link").file_type().is_symlink());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -1395,3 +1395,14 @@ TITLE-CACHE test follow-up: corrected regression test commit `0193fd6b2aef9f593d
 
 
 Source formatting follow-up: latest `titles.rs` blob `0d9c7431e2e9ee905ef2b6d35b1333f867e80b46` and `templates.rs` blob `d9e96c9d37fb8fbf11699f26b8c6926bdc07b967`. Formatting was adjusted manually; rustfmt and tests remain unexecuted.
+
+## Checkpoint — 2026-12-24 — CARD-CACHE-SYMLINK-001
+
+- **Project:** Concat Android v0.2.14 security audit and `sabathuza/Concat-Audit-Fork`.
+- **Status:** `K:39-1-0-1-0` — new source finding confirmed against upstream and fork pre-patch; remediation and regression-test definitions committed; verification pending.
+- **Finding:** `CARD-CACHE-SYMLINK-001`. Predictable `.jpg.part` and `still.jpg` writes followed symlinks; the card cache root was not validated before reads, writes, or pruning.
+- **Evidence:** upstream `jub0t/Concat@v0.2.14` blob `f63edf6a426c97a454e12eb7629f6ebe6b9234b9`; fork pre-patch blob `5650a6927796a0eaafa10ec2afcef3e5fd45272b`.
+- **Patch commits:** source `24f74852e06d77e2e5fc965cf9cf1cee385f879a`; regression tests `56099268d934d639d6a87692294e2ad2f911dbea`; latest source blob `89c234ac1d2e21571310857f42efc24ca3d009da`.
+- **Completed:** card-cache root/file checks; exclusive-temp writes; fail-closed prune; Unix regression tests defined.
+- **Not completed:** test/build/clippy/fmt execution, Windows runtime validation, exploit reproduction, parent-component and concurrent-race hardening.
+- **Next queue:** continue review of remaining filesystem sinks (`export_apart`, `record`, `logs`, `srt`, `enhance`, and model/cache callers); inspect card-cache callers; then execute Rust/Android verification when a suitable toolchain is available.

@@ -1464,3 +1464,14 @@ Source formatting follow-up: latest `titles.rs` blob `0d9c7431e2e9ee905ef2b6d35b
 
 
 ENHANCE follow-up: `b3ab0a6ceaba6d78142371268e6024ba37212b00` releases the reserved partial-video handle immediately after FFmpeg opens the output; latest `enhance.rs` blob `6c82a62a4374553300039335bea2675a18245e7e`. Path-reopen TOCTOU remains; not executed.
+
+
+## Checkpoint — 2026-12-24 — PROXY / REVERSE / PLAYBACK cache review
+
+- **Status:** `K:47-1-0-1-0` — three additional source-level findings confirmed against upstream and fork pre-patch; remediations and regression tests committed; verification pending.
+- **Findings:** `PROXY-CACHE-SYMLINK-001`, `REVERSE-CACHE-SYMLINK-001`, `PLAYBACK-PCM-CACHE-SYMLINK-001`.
+- **Evidence:** upstream `proxy.rs` blob `b7a26bd6ee7909bba90bfd5168bbab9f71ba0a49`; `reverse.rs` blob `92dfad2ac225d89e16e10ece2dbe9f3bd7c7b255`; `playback.rs` blob `68109026949037ac22880ae600c257001e3ccee2`.
+- **Patch commits:** proxy `7c662b238013db19391b4254271ba4f2f42582a7`, tests `61fc3bef561cee8eb04827dc949c2f4f1b3377ca`; reverse `5b56692d9f70dc03a2c8cfa805317df44bb63888`, tests `f756175d954d65dacba5ca7a7a5a2e8a51dcba2d`; playback `603aca897ba61fe2f03db9b01145a56af01740da`, follow-up `58771a3e449c7992f0dd8b76d6ba8e8ed3af7557`, tests `5065bccd5c0bdb813ea92e473c9a5d328e595c3e`.
+- **Completed:** project cache chain checks; regular-file checks; exclusive or unique partial reservations; symlink regression tests defined.
+- **Not completed:** Rust tests/build/clippy/fmt/runtime; Android/Windows runtime validation; writer-reopen TOCTOU elimination.
+- **Next queue:** continue audit of stabilization motion cache and other remaining project-derived caches; reconcile patches and test availability.

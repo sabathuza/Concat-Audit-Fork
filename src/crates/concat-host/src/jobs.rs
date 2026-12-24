@@ -265,6 +265,10 @@ impl Tripwire {
                 ) {
                     Ok(()) => true,
                     Err(error) => {
+                        drop(file);
+                        if safe_tripwire_directory(dir) && regular_tripwire_file(&path) {
+                            let _ = std::fs::remove_file(&path);
+                        }
                         log::warn!("could not write job marker {}: {error}", path.display());
                         false
                     }
@@ -389,6 +393,51 @@ mod tests {
         std::fs::write(dir.join("running"), "not a pid").expect("writes");
         assert!(Tripwire::tripped(&dir), "a mark with no process in it");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tripwire_refuses_a_symlinked_job_directory() {
+        use std::os::unix::fs::symlink;
+        let parent = std::env::temp_dir().join(format!("concat-tripwire-link-parent-{}", std::process::id()));
+        let outside = std::env::temp_dir().join(format!("concat-tripwire-link-outside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&parent);
+        let _ = std::fs::remove_dir_all(&outside);
+        std::fs::create_dir_all(&parent).expect("parent");
+        std::fs::create_dir_all(&outside).expect("outside");
+        let sentinel = outside.join("running");
+        std::fs::write(&sentinel, b"keep").expect("sentinel");
+        let linked = parent.join("cache");
+        symlink(&outside, &linked).expect("cache symlink");
+        let wire = Tripwire::arm(&linked);
+        assert!(!wire.armed, "no marker is created through a linked directory");
+        assert!(!Tripwire::tripped(&linked));
+        drop(wire);
+        assert_eq!(std::fs::read(&sentinel).expect("sentinel remains"), b"keep");
+        let _ = std::fs::remove_dir_all(&parent);
+        let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tripwire_does_not_follow_a_symlinked_marker() {
+        use std::os::unix::fs::symlink;
+        let dir = std::env::temp_dir().join(format!("concat-tripwire-link-marker-{}", std::process::id()));
+        let outside = std::env::temp_dir().join(format!("concat-tripwire-link-victim-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&outside);
+        std::fs::create_dir_all(&dir).expect("dir");
+        std::fs::create_dir_all(&outside).expect("outside");
+        let victim = outside.join("victim");
+        std::fs::write(&victim, b"keep").expect("victim");
+        symlink(&victim, dir.join("running")).expect("marker symlink");
+        assert!(!Tripwire::tripped(&dir), "linked marker is ignored");
+        let wire = Tripwire::arm(&dir);
+        assert!(!wire.armed, "existing linked marker is not replaced");
+        drop(wire);
+        assert_eq!(std::fs::read(&victim).expect("victim remains"), b"keep");
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&outside);
     }
 
     #[test]

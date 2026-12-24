@@ -141,3 +141,68 @@ The exact tag's `src/crates/concat-host/src/net.rs` was fetched successfully (bl
 The exact tag's `src/crates/concat-server/src/lib.rs` blob is `b9095ad49b064675974bf2a05db4db8395dfe2ea`; it documents token-authenticated JSON-RPC over TCP/Unix sockets and explicitly states TCP has no encryption, with non-loopback binds intended to sit behind an encrypted transport. The exact tag's `discovery.rs` blob is `aba0c6abf1d9a954f7befd2d6e1dfdfd931d30d4`.
 
 Until the Android entry points and call sites are traced at the exact tag commit, the v0.2.14-specific status for Hub login, effect packs, and non-loopback MCP exposure remains **NOT VERIFIED**.
+
+
+## 9. MCP remote transport and read-root boundary (2026-12-24)
+
+Files and inspected blobs:
+- `src/crates/concat-mcp/src/backend.rs` — `d228538fba2167e6a88904ff5a0df823e23c3c89`
+- `src/crates/concat-server/src/lib.rs` — `859757949341a38e76a515a9095bdec4626a9f77`
+- `src/crates/concat-server/src/json.rs` — `a85f78ad0e091bfd39ebec9702e6e5341ee74e6b`
+- `src/crates/concat-api/src/lib.rs` — `8e648912e5471144a11459d2cdcdc1a54512bfb7`
+- `docs/MCP.md` — `eb160d67c0480cc5d0f340d28d24ccc7aacba5df`
+
+### Confirmed behavior
+- The MCP `Window` backend can take `CONCAT_API_ADDRESS` and `CONCAT_API_TOKEN` from the environment and connects with `concat_server::client::Client::connect` over TCP. The JSON-RPC server uses `TcpListener`/`TcpStream`; no TLS layer is present in these paths.
+- The server mints a random 128-bit token when none is configured and requires authentication before API calls. `Config::check()` validates a supplied token but does not reject a non-loopback TCP bind. `is_exposed()` identifies non-loopback addresses for a front-end warning; the UI call-site and warning enforcement were not traced in this pass.
+- `docs/MCP.md` explicitly documents setting `CONCAT_API_ADDRESS` and `CONCAT_API_TOKEN` to reach a server elsewhere, but the inspected section does not warn that this TCP transport is unencrypted. On an untrusted network, the bearer token and API traffic can be observed or modified by an on-path attacker. This is a **confirmed configuration-dependent transport exposure/documentation gap**, not a claim that the default stdio MCP mode exposes a network listener.
+- Default `--mcp` mode is stdio and selects the window backend if available, otherwise a headless in-process API. A TCP connection is used for the window backend or when the explicit remote address/token environment pair is set.
+- The TCP JSON transport has concrete resource controls: 4 MiB request lines, 4 KiB authentication line, 5-second authentication deadline, 64 authenticated connections, 32 pending authentication slots, 10-second write timeout, and a bounded outbox of 256 lines.
+- `Api::restrict_writes_to()` and `writable()` confine write destinations to configured roots, reject `..`, and resolve the deepest existing ancestor before checking containment. However, the source comment explicitly says reads are not confined. `Request::ProjectOpen` calls `open()` without a root check, and `Request::MediaProbe` calls `media::probe()` without a root check. Therefore configured roots are **write confinement only**, not a read sandbox. A caller with a valid MCP/API session can ask the API to open/probe paths outside the configured roots. This is an intentional source behavior but a meaningful trust-boundary limitation if the API is exposed to less-trusted agents or remote clients.
+- The containment check canonicalizes the deepest existing ancestor, but file creation/open happens after the check; a concurrent local actor able to replace path components may create a TOCTOU race. No runtime exploit or race test was performed, so this remains a hypothesis for dedicated testing, not a confirmed vulnerability.
+
+### Classification / recommendations
+- `MCP-TCP-CLEAR-001`: **confirmed configuration-dependent confidentiality/integrity risk**. Keep TCP bound to loopback unless protected by an authenticated encrypted tunnel (for example, SSH port forwarding or a VPN). Document this beside the remote address instructions; do not imply the token itself encrypts traffic.
+- `MCP-READ-ROOTS-001`: **confirmed read-scope limitation**. Either add an explicit read-root policy for `ProjectOpen`, `MediaProbe`, and other path-taking read operations, or clearly document that roots limit writes only and that the MCP client must be trusted with the user's full local read access. Audit every path-taking read operation before claiming complete coverage.
+- `MCP-ROOTS-TOCTOU-001`: **unconfirmed hypothesis**. Test with a controlled symlink swap between authorization and file creation; if relevant, use directory-handle-relative/no-follow operations or equivalent platform-safe primitives.
+- No code patch, TLS implementation, read-root restriction, runtime socket test, or race test was performed.
+
+## 10. Effect-pack trust chain and input bounds (current fork/main only)
+
+Files and inspected blobs:
+- `src/crates/concat-host/src/packs/index.rs` — `30312d687ffb1a9ad765ae99c509c54ba9e7dad3`
+- `src/crates/concat-host/src/packs.rs` — `7b2c41c562e41e73919edb6bb73e4a1fd5e8b9ef`
+- `src/crates/concat-host/src/account.rs` — `f474b3a1b4fb2260bf72fdabfc55aa6423c621de`
+
+Positive controls reverified:
+- A compiled-in Ed25519 root key signs the working-key document; a working key signs the index. Context strings separate the keys and index signatures.
+- The app rejects keys/index with invalid signatures or formats, checks monotonically increasing key/index serials against locally kept values, and stops offering new packs from an expired index.
+- Network responses are bounded: index 4 MiB, pack 32 MiB; package count at most 2,000; at most 8 files per package; at most 2 MiB per file and 4 MiB total per package.
+- Package IDs and file names are restricted to simple safe characters, path separators and `..` are not allowed, duplicate paths are rejected, file SHA-256 values are checked, and the parsed manifest ID must match the package ID.
+- Pack content is staged and renamed into place; package shader trials are fingerprinted by build and file contents.
+
+Residual risk re-confirmed:
+- `Hub::new()` accepts `CONCAT_HUB` with either `http://` or `https://`. When the base is HTTP, pack sync explicitly allows HTTP pack-manifest URLs, and authenticated Hub calls set `Authorization: Bearer ...`. A custom HTTP Hub therefore exposes the bearer token and pack traffic to network observers/modifiers. The default Hub constant is HTTPS. Treat this as the same configuration-dependent HTTP transport issue, not a separate independent vulnerability.
+- These account/pack files are current fork/main source only. The v0.2.14 tag tree does not contain them; do not attribute these findings or positive controls to the v0.2.14 APK.
+
+## 11. Android FileProvider and manifest scope (current fork/main only)
+
+Files and inspected blobs:
+- `android-native/app/src/main/AndroidManifest.xml` — `d8908deca426b0fdea4bf29464be474bb3070a50`
+- `android-native/app/src/main/res/xml/file_paths.xml` — `96df817113727e18bf9ba2e25a754e15880d11df`
+- `android-native/app/src/main/java/app/concat/editor/ui/projects/ProjectsScreen.kt` — `10c966382017dbe822c9bb97892b9b86faa5d6a3`
+- `android-native/app/src/main/java/app/concat/editor/ui/editor/EditorViewModel.kt` — `99bb9ac27a58081e935d4da09f2f7b9948f4a6f2`
+
+Positive controls:
+- FileProvider is `exported=false` with URI grants enabled. Its configured roots are limited to `cache/exports/` and `files/app.concat.editor/logs/`; no broad root or external-storage path is declared in this file.
+- The reviewed app manifest declares microphone, internet, foreground-service/media-processing/data-sync, notifications, and legacy write-external-storage only through API 28. No SMS, contacts, location, or camera permission is declared in this manifest.
+- The base manifest has no explicit `usesCleartextTraffic` or `networkSecurityConfig` attribute. For target SDK 35, Android's platform default is expected to disallow cleartext by default on supported API levels, but the merged manifest and runtime policy were not inspected; do not call this a full proof that every HTTP path is blocked.
+- Project deletion removes the project directory only. Picked media is copied into app-private `filesDir/media`; no reference-aware garbage collector was located in the reviewed paths.
+
+Android import observations remain as recorded in the main checkpoint: the 1 MiB `copyTo` argument is a buffer size, not a byte cap, and failed copies can leave partial files because the shared copy helper does not clean up its target on exceptions.
+
+## 12. Workflow permissions and execution evidence
+
+- The inspected CI and mobile workflows do not declare a top-level least-privilege `permissions:` block. Effective token rights can depend on repository/organization Actions settings; record this as hardening work, not proof of exploitability. The release publish job separately declares `contents: write`.
+- Mobile workflow declares release signing secrets but only injects them into the dedicated signing step gated by `inputs.sign && matrix.ship`; the documented pull-request path does not receive the release keystore in that step.
+- The CI workflow includes formatting, Clippy, workspace tests, GPU-required tests, corpus tests, doctests, and mobile emulator smoke tests in the separate mobile workflow. No successful run for the audit documentation commit was confirmed in this pass; source-level workflow design is not execution evidence.

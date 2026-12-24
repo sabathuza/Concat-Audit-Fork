@@ -823,3 +823,17 @@ Detailed analysis: `docs/security-audit/01-FOLLOWUP-SOURCE-REVIEW.md` (updated i
 7. Add explicit least-privilege GitHub Actions permissions after enumerating all workflow token operations; add a dependency vulnerability scanner with documented exceptions.
 8. Continue exact v0.2.14 tag-specific source tracing separately from current fork/main review.
 9. Run focused Rust/Kotlin tests and CI; no patch, build, runtime test, or PR was produced in this pass.
+
+
+### Critical addendum — MCP write-root bypass (`MCP-WRITE-ROOTS-001`)
+
+**Status: confirmed by source inspection; runtime reproduction not performed.** A full enumeration of `self.writable(...)` calls in `src/crates/concat-api/src/lib.rs` shows the guard is applied to project-create location, template-instantiation location, export output, and image/cover output paths. It is not applied to `ProjectOpen`, `ProjectSave`, or `ProjectClose(save=true)`.
+
+- `ProjectOpen` dispatches to `open()` without a root check. `open()` calls `projects::open()` and `adopt()`; `adopt()` claims a project lock, which may write a lock file inside the external project directory.
+- `ProjectSave` dispatches to `save()` without a root check. `save()` calls `session_mut(path)?.save(...)`.
+- `ProjectClose(save=true)` calls the same unguarded save path.
+- Therefore a valid API/MCP caller can open an existing project outside configured write roots, edit it, and save it. This bypasses the documented/configured write-root boundary. It is stronger than the previously recorded read-root limitation.
+
+**Recommended remediation:** decide whether `roots` is a security boundary. If yes, check canonical project paths on open and re-check immediately before every disk mutation, including save and close-with-save. If external project reads are intentionally supported, introduce separate read and write roots and require the project to be inside a write root before saving or creating a lock. Add regression tests for outside-root open/save/close-save, symlinked paths, and valid in-root workflows. Do not rely only on a check at open time; re-check at the write boundary.
+
+Detailed source analysis and exact line context are appended to `docs/security-audit/01-FOLLOWUP-SOURCE-REVIEW.md`. No code fix or runtime proof-of-concept was produced.

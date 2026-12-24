@@ -409,3 +409,8 @@ The full upstream v0.2.14 AndroidManifest.xml (blob 8c6279c76ebd0d30c26fd400b10f
 - Declared permissions are RECORD_AUDIO, INTERNET, FOREGROUND_SERVICE, FOREGROUND_SERVICE_MEDIA_PROCESSING, FOREGROUND_SERVICE_DATA_SYNC, POST_NOTIFICATIONS, and WRITE_EXTERNAL_STORAGE capped at maxSdkVersion=28. No SMS, contacts, location, camera, or broad media-read permission appears in this manifest.
 
 This is a positive source-level result, not proof of merged-manifest behavior, runtime grants, or APK equivalence. The Android build's merged manifest and APK binary remain uninspected.
+## 21. Shader compile-time boolean evaluation (current fork/main)
+
+The loop validator previously recognized only boolean literals and named constants whose initializer was itself a boolean literal. A guard such as `if (1 == 2) { break; }` or a named boolean constant initialized from that comparison could therefore be treated as unknown and count as a possible loop exit. The fork now recursively evaluates scalar literal/named-constant expressions for logical negation, equality/inequality, ordered comparisons and logical AND/OR. Regression tests cover a constant-false comparison and a named constant comparison. Commits: 34323892edfae790feca0589c1ce1be45a5abc65 and c0d0c1f57d938656df08b0e179d6c9a8b0b1c374.
+
+This is a partial hardening, not a termination proof. Runtime-dependent conditional breaks and runtime-dependent `break_if` remain accepted; SHADER-LOOP-001 stays open. The tests and build were not run. Confirm API compatibility with the repository's Naga 30 dependency and run the full shipped shader corpus before considering this remediation stable.

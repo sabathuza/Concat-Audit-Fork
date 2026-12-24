@@ -1152,19 +1152,66 @@ fn bounded(
     Ok(())
 }
 
-/// Returns a statically known boolean for literal or named-constant values.
+/// Evaluates the boolean subset of Naga constant expressions used by
+/// loop-exit checks. Unknown or runtime-dependent expressions stay unknown.
 fn bool_constant(
     module: &naga::Module,
     expressions: &naga::Arena<naga::Expression>,
     handle: naga::Handle<naga::Expression>,
 ) -> Option<bool> {
+    match constant_literal(module, expressions, handle)? {
+        naga::Literal::Bool(value) => Some(value),
+        _ => None,
+    }
+}
+
+/// A small, deliberately conservative evaluator for scalar literals,
+/// constants, logical negation, and scalar comparisons/logical operators.
+fn constant_literal(
+    module: &naga::Module,
+    expressions: &naga::Arena<naga::Expression>,
+    handle: naga::Handle<naga::Expression>,
+) -> Option<naga::Literal> {
     match &expressions[handle] {
-        naga::Expression::Literal(naga::Literal::Bool(value)) => Some(*value),
-        naga::Expression::Constant(constant) => {
-            match &module.global_expressions[module.constants[*constant].init] {
-                naga::Expression::Literal(naga::Literal::Bool(value)) => Some(*value),
-                _ => None,
-            }
+        naga::Expression::Literal(value) => Some(*value),
+        naga::Expression::Constant(constant) => constant_literal(
+            module,
+            &module.global_expressions,
+            module.constants[*constant].init,
+        ),
+        naga::Expression::Unary {
+            op: naga::UnaryOperator::LogicalNot,
+            expr,
+        } => match constant_literal(module, expressions, *expr)? {
+            naga::Literal::Bool(value) => Some(naga::Literal::Bool(!value)),
+            _ => None,
+        },
+        naga::Expression::Binary { op, left, right } => {
+            let left = constant_literal(module, expressions, *left)?;
+            let right = constant_literal(module, expressions, *right)?;
+            use std::cmp::Ordering;
+            let value = match op {
+                naga::BinaryOperator::Equal => left == right,
+                naga::BinaryOperator::NotEqual => left != right,
+                naga::BinaryOperator::Less => left.partial_cmp(&right)? == Ordering::Less,
+                naga::BinaryOperator::LessEqual => {
+                    matches!(left.partial_cmp(&right)?, Ordering::Less | Ordering::Equal)
+                }
+                naga::BinaryOperator::Greater => left.partial_cmp(&right)? == Ordering::Greater,
+                naga::BinaryOperator::GreaterEqual => {
+                    matches!(left.partial_cmp(&right)?, Ordering::Greater | Ordering::Equal)
+                }
+                naga::BinaryOperator::LogicalAnd => match (left, right) {
+                    (naga::Literal::Bool(a), naga::Literal::Bool(b)) => a && b,
+                    _ => return None,
+                },
+                naga::BinaryOperator::LogicalOr => match (left, right) {
+                    (naga::Literal::Bool(a), naga::Literal::Bool(b)) => a || b,
+                    _ => return None,
+                },
+                _ => return None,
+            };
+            Some(naga::Literal::Bool(value))
         }
         _ => None,
     }

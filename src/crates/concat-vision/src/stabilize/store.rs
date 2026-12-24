@@ -25,6 +25,69 @@ use std::time::SystemTime;
 use super::ANALYSIS_VERSION;
 use super::fit::Similarity;
 
+/// Components from the nearest project cache root through a motion store.
+fn motion_directory_chain(path: &Path) -> Vec<PathBuf> {
+    let mut chain = vec![path.to_path_buf()];
+    let mut current = path;
+    let mut found_cache = current.file_name().and_then(|name| name.to_str()) == Some("cache");
+    while !found_cache {
+        let Some(parent) = current.parent() else { break };
+        if parent == current { break; }
+        current = parent;
+        chain.push(current.to_path_buf());
+        found_cache = current.file_name().and_then(|name| name.to_str()) == Some("cache");
+    }
+    if !found_cache {
+        return vec![path.to_path_buf()];
+    }
+    chain.reverse();
+    chain
+}
+
+fn is_real_motion_directory(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else { return false };
+    if !metadata.is_dir() || metadata.file_type().is_symlink() { return false; }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes() & 0x400 != 0 { return false; }
+    }
+    true
+}
+
+fn is_safe_motion_directory(path: &Path) -> bool {
+    motion_directory_chain(path).iter().all(|part| is_real_motion_directory(part))
+}
+
+fn ensure_motion_directory(path: &Path) -> Result<(), String> {
+    for part in motion_directory_chain(path) {
+        match std::fs::symlink_metadata(&part) {
+            Ok(metadata) => {
+                if !metadata.is_dir() || metadata.file_type().is_symlink() {
+                    return Err(format!("refusing linked or non-directory motion cache {}", part.display()));
+                }
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::MetadataExt;
+                    if metadata.file_attributes() & 0x400 != 0 {
+                        return Err(format!("refusing reparse-point motion cache {}", part.display()));
+                    }
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::create_dir(&part).map_err(|error| format!("{}: {error}", part.display()))?;
+            }
+            Err(error) => return Err(format!("{}: {error}", part.display())),
+        }
+    }
+    Ok(())
+}
+
+fn is_regular_motion_file(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else { return false };
+    metadata.is_file() && !metadata.file_type().is_symlink()
+}
+
 /// The directory a media file's movement is kept in under `project`.
 /// Named like the masks' directories, by a hash of the path, with the
 /// analysis's version after it.
@@ -119,8 +182,14 @@ impl Motion {
         /// Each file's movement, by the modified time and length it was read at.
         type Read = HashMap<PathBuf, (SystemTime, u64, Arc<Motion>)>;
         static CACHE: OnceLock<Mutex<Read>> = OnceLock::new();
+        if !is_safe_motion_directory(dir) {
+            return None;
+        }
         let file = motion_file(dir);
-        let meta = std::fs::metadata(&file).ok()?;
+        if !is_regular_motion_file(&file) {
+            return None;
+        }
+        let meta = std::fs::symlink_metadata(&file).ok()?;
         let stamp = (
             meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
             meta.len(),
@@ -214,12 +283,26 @@ impl Motion {
 
     /// Writes the movement to `dir`, whole or not at all.
     pub fn write(&self, dir: &Path) -> Result<(), String> {
-        std::fs::create_dir_all(dir)
-            .map_err(|error| format!("could not create {}: {error}", dir.display()))?;
+        ensure_motion_directory(dir)?;
         let file = motion_file(dir);
         let partial = file.with_extension("part");
-        std::fs::write(&partial, self.text())
+        match std::fs::symlink_metadata(&partial) {
+            Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {
+                std::fs::remove_file(&partial)
+                    .map_err(|error| format!("could not remove {}: {error}", partial.display()))?;
+            }
+            Ok(_) => return Err(format!("refusing linked or non-file motion partial {}", partial.display())),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("{}: {error}", partial.display())),
+        }
+        let mut temporary = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&partial)
+            .map_err(|error| format!("could not create {} exclusively: {error}", partial.display()))?;
+        temporary.write_all(self.text().as_bytes())
             .map_err(|error| format!("could not write {}: {error}", partial.display()))?;
+        drop(temporary);
         std::fs::rename(&partial, &file)
             .map_err(|error| format!("could not finish {}: {error}", file.display()))
     }

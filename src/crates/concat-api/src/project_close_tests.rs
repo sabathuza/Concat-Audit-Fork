@@ -302,11 +302,18 @@ fn an_empty_write_root_is_normalized_to_the_current_directory() {
 
     api.restrict_writes_to(vec![PathBuf::new()]);
 
-    assert_eq!(api.roots(), &[cwd]);
+    assert_eq!(api.roots(), &[cwd.clone()]);
     assert!(
         api.roots().iter().all(|root| !root.as_os_str().is_empty()),
         "an empty path must never become an unrestricted prefix"
     );
+    if let Some(parent) = cwd.parent() {
+        let outside = parent.join("concat-audit-outside").to_string_lossy().into_owned();
+        assert!(
+            api.writable(&outside).is_err(),
+            "normalizing an empty root must not allow paths outside the current directory"
+        );
+    };
 }
 
 #[test]

@@ -1778,3 +1778,35 @@ REVERSE follow-up: `5405a2f9ad76c8d71a4c361ed6b5f8491529e8be` reserves mux outpu
 
 ### Latest checkpoint pointer
 - This pass's documentation commit: `5f005916e2f2043e1de0411860d56e184dde2142`.
+
+
+## Follow-up — Android project path provenance (2026-12-24 WIB)
+
+### Files and call chain reviewed
+- `android-native/app/src/main/java/app/concat/editor/ui/projects/ProjectsScreen.kt` (blob `10c966382017dbe822c9bb97892b9b86faa5d6a3`).
+- `android-native/app/src/main/java/app/concat/editor/api/ConcatApi.kt` (blob `77521f435402ee296dff925c16faec0859f086a7`).
+- `src/crates/concat-host/src/projects.rs` (blob `363bd548377acb29367d1995acdc4599b2998dde`).
+
+### Confirmed behavior
+- Android `ProjectsViewModel.reload()` calls `app.api.listProjects()`; project cards are created from returned `ProjectInfo.path`.
+- Android `ConcatApi.listProjects()` sends `project.list` and maps returned JSON objects directly into `ProjectInfo`. It does not normalize or constrain paths in Kotlin.
+- Rust `projects::list(config)` reads the recents JSON and filters entries only by `is_project(Path::new(&entry.path))`. It does not require the path to be inside the Android projects directory.
+- Rust `read_recents()` deserializes `recents.json` from the engine config directory; a missing/corrupt file becomes an empty list. The reviewed code does not validate each stored path against an allowed root.
+- Android create flow passes `app.projectsDir` to `project.create`, so normally created projects are placed under the app's Concat project directory. This does not establish that every later recents entry is constrained there.
+- Android delete calls `File(project.path).deleteRecursively()`; duplicate uses `source.copyRecursively(target)`; save-template and rename/open pass the same path into API calls. These operations trust the path returned from the engine.
+- The recents file is in the engine config directory, not inside a project. A path outside the intended root therefore requires local modification/corruption of app config or another trusted/local mechanism that can create such a recents entry. No ordinary remote or untrusted app input path to recents was identified in this review.
+
+### Updated classification
+- `ANDROID-PROJECT-DELETE-001`: **DEFENSE-IN-DEPTH / LOCAL-TAMPERING-DEPENDENT PATH-CONTAINMENT GAP**. The source path is not constrained to the app project root before recursive deletion. This is not a demonstrated remote vulnerability, and no exploit was reproduced.
+- Related operations have the same trust boundary: duplicate, open/rename and save-template consume the recents path. Duplicate can recursively copy an out-of-root source if a malicious recents entry is present; save-template/open may read an out-of-root project. These are related consequences of the same unvalidated local path provenance, not separate confirmed vulnerabilities.
+- Android `projectsDir` uses `getExternalFilesDir(null)/Concat` with a private-files fallback. The actual engine config location and backup/restore behavior were not yet traced, so do not assume whether an attacker can modify `recents.json` without elevated/device-local access.
+
+### Recommended hardening and verification
+- Establish an explicit allowed project-root policy at the API/host boundary, not only in the Compose UI.
+- Canonicalize both root and target; require target to be a strict descendant of an allowed root (not equal to root); reject symlink/reparse-point roots and unsafe path components. Consider legitimate projects on removable/external volumes before enforcing a single root, because desktop/shared project workflows may intentionally allow arbitrary locations.
+- Add tests for sibling-prefix paths, `..`, absolute outside paths, root itself, symlinked project roots, symlink components, and legitimate external project locations.
+- Apply equivalent policy to delete, duplicate, open, rename and template-save according to their intended supported path semantics.
+- No patch was applied. No unit tests, Android build, device test, malicious-recents test, or exploit reproduction was run.
+
+### Scope note
+This follow-up inspects the current fork's checked-out `main` source. It is not by itself proof that every behavior is identical in the official v0.2.14 APK; retain the release-tag/source distinction documented above.

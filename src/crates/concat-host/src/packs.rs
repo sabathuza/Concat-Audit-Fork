@@ -307,12 +307,18 @@ fn take(
 ) -> Synced {
     let folder = root.join("effects");
     let staging = root.join("staging");
-    let mut kept = Kept::read(root);
-    let build = env!("CARGO_PKG_VERSION");
     let mut synced = Synced {
         listed: listed.len(),
         ..Synced::default()
     };
+    for directory in [&folder, &staging] {
+        if let Err(error) = ensure_pack_directory(directory) {
+            log::warn!("library: refusing unsafe directory {}: {error}", directory.display());
+            return synced;
+        }
+    }
+    let mut kept = Kept::read(root);
+    let build = env!("CARGO_PKG_VERSION");
     // The ids the packs listed before the one in hand have.
     let mut claimed: HashSet<String> = HashSet::new();
     for pack in listed {
@@ -485,6 +491,31 @@ fn read_package(packed: Packed) -> Result<Vec<(String, String)>, String> {
         return Err(format!("its manifest is {}'s", manifest.effect.id));
     }
     Ok(files)
+}
+
+/// Creates an app-owned pack directory and refuses a final-component symlink
+/// (including Windows directory junctions/reparse points) before using it.
+fn ensure_pack_directory(path: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(path)?;
+    let metadata = std::fs::symlink_metadata(path)?;
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "the pack directory is not a real directory",
+        ));
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "the pack directory is a reparse point",
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Writes a package's files as `folder/<id>`, whole or not at all: into
@@ -733,6 +764,29 @@ mod tests {
     /// A pack's packages land in the folder, the catalogue reads them from
     /// there under the built-ins' author, and a second sync of the same
     /// list fetches nothing and changes nothing.
+    #[cfg(unix)]
+    #[test]
+    fn pack_sync_refuses_a_symlinked_effects_directory() {
+        use std::os::unix::fs::symlink;
+
+        let root = tempfile::tempdir().expect("root");
+        let outside = tempfile::tempdir().expect("outside");
+        let victim_dir = outside.path().join("concat.pack-old");
+        std::fs::create_dir_all(&victim_dir).expect("victim directory");
+        let victim = victim_dir.join("private.txt");
+        std::fs::write(&victim, b"keep this").expect("victim");
+        symlink(outside.path(), root.path().join("effects")).expect("effects symlink");
+
+        let synced = take(root.path(), &[], &mut |_| unreachable!("no pack fetch"));
+
+        assert!(!synced.changed);
+        assert_eq!(std::fs::read(&victim).expect("victim remains"), b"keep this");
+        assert!(std::fs::symlink_metadata(root.path().join("effects"))
+            .expect("symlink remains")
+            .file_type()
+            .is_symlink());
+    }
+
     #[cfg(unix)]
     #[test]
     fn pack_metadata_write_replaces_a_symlink_without_following_it() {

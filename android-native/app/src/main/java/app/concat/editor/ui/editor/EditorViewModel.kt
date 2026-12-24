@@ -442,8 +442,13 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
         val clip = selectedClip() ?: return
         if (uri == null) return
         change(t(R.string.export_replace)) {
-            val file = withContext(Dispatchers.IO) { copyIn(uri) }
-            api.clipsReplace(path, clip.id, file.absolutePath)
+            withContext(Dispatchers.IO) {
+                val file = copyIn(uri)
+                withFileCleanupOnFailure(file) {
+                    currentCoroutineContext().ensureActive()
+                    api.clipsReplace(path, clip.id, file.absolutePath)
+                }
+            }
         }
     }
 
@@ -660,8 +665,13 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
     fun setCoverPicture(uri: Uri?) {
         if (uri == null) return
         change(t(R.string.phoneCover_title)) {
-            val file = withContext(Dispatchers.IO) { copyIn(uri) }
-            apply(Commands.setCover(picture = file.absolutePath))
+            withContext(Dispatchers.IO) {
+                val file = copyIn(uri)
+                withFileCleanupOnFailure(file) {
+                    currentCoroutineContext().ensureActive()
+                    apply(Commands.setCover(picture = file.absolutePath))
+                }
+            }
         }
     }
 
@@ -691,8 +701,14 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
             var view: ProjectView? = null
             val ids = mutableListOf<String>()
             for (uri in uris) {
-                val file = withContext(Dispatchers.IO) { copyIn(uri) }
-                val after = api.import(path, file.absolutePath)
+                val (after, file) = withContext(Dispatchers.IO) {
+                    val copied = copyIn(uri)
+                    val imported = withFileCleanupOnFailure(copied) {
+                        currentCoroutineContext().ensureActive()
+                        api.import(path, copied.absolutePath)
+                    }
+                    imported to copied
+                }
                 view = after
                 val id = after.createdId ?: after.media.firstOrNull { it.path == file.absolutePath || File(it.path).name == file.name }?.id
                 if (id != null) ids += id
@@ -712,8 +728,14 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
         change(t(R.string.phoneEditor_overlay)) {
             var view: ProjectView? = null
             for (uri in uris) {
-                val file = withContext(Dispatchers.IO) { copyIn(uri) }
-                val after = api.import(path, file.absolutePath)
+                val (after, file) = withContext(Dispatchers.IO) {
+                    val copied = copyIn(uri)
+                    val imported = withFileCleanupOnFailure(copied) {
+                        currentCoroutineContext().ensureActive()
+                        api.import(path, copied.absolutePath)
+                    }
+                    imported to copied
+                }
                 val id = after.createdId ?: after.media.firstOrNull { it.path == file.absolutePath || File(it.path).name == file.name }?.id
                     ?: continue
                 val lane = apply(Commands.addTrack(bottom = false))
@@ -729,11 +751,14 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
     /** A SubRip file as captions, low on the frame at the middle size. */
     fun importSubtitles(uri: Uri) {
         change(t(R.string.captions_captions)) {
-            val file = withContext(Dispatchers.IO) { copyIn(uri) }
-            try {
-                api.captionsImport(path, file.absolutePath, "bottom", "medium")
-            } finally {
-                file.delete()
+            withContext(Dispatchers.IO) {
+                val file = copyIn(uri)
+                try {
+                    currentCoroutineContext().ensureActive()
+                    api.captionsImport(path, file.absolutePath, "bottom", "medium")
+                } finally {
+                    file.delete()
+                }
             }
         }
     }

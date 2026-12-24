@@ -652,3 +652,10 @@ Upstream `jub0t/Concat@v0.2.14` `playback.rs` blob `68109026949037ac22880ae600c2
 
 
 PLAYBACK follow-up: `ddea75f887c874e5d9d44116ca5209a72d74ef2d` changes the exclusive temporary helper to return typed I/O errors; collision handling now uses `ErrorKind::AlreadyExists`. Latest `playback.rs` blob `1c1cabf8bc95396fb6b444bfa85f3d509d794908`. Tests/build/runtime not run.
+
+
+## 48. STABILIZE-MOTION-CACHE-SYMLINK-001 — motion analysis cache
+
+Upstream `jub0t/Concat@v0.2.14` `src/crates/concat-vision/src/stabilize/store.rs` blob `768a28f06c1dd9472b43c17e2aca0cc454fa5ecd` matches the fork pre-patch source. `Motion::read()` followed linked motion directories/files; `Motion::write()` created a predictable `motion.part` with `std::fs::write`, then renamed it. A symlink at the partial path could redirect the write, and a linked cache root redirected motion cache access.
+
+Fork commits: `69596f59350315ab8d9b17d6ba27979ccc455b85` validates cache components and file types and uses exclusive partial creation; `2b85ef980961549f2a18d56fc15c25240c557540` adds Unix tests for linked cache root and partial file. Latest `store.rs` blob `1776f9b7484f1d10d5f43ffe40f79a789a246f9a`. Source/test definitions committed only; not executed. Concurrent path replacement remains possible.

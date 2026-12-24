@@ -93,3 +93,17 @@ CI-PERMISSIONS-001 has a source-level remediation committed on current fork/main
 
 The exact upstream v0.2.14 source confirms the listener is disabled by default, defaults to loopback `127.0.0.1:7420`, and the Automation UI displays an exposed-address warning with a one-click loopback reset for non-loopback hosts. This is a user-facing control only; TCP remains unencrypted. A non-loopback bind without a tunnel remains a configuration-dependent cleartext risk.
 | MCP-EMPTY-PATH-ROOT-001 | **Fork source fix committed; tests pending** | Current fork/main; not yet checked in upstream tag | A configured empty PathBuf root could become an empty path prefix; relative non-existent roots were also not normalized to the absolute request path space. restrict_writes_to() now maps empty entries to current directory and resolves relative roots via the existing-ancestor resolver. Tests added, not run. |
+
+### CI permissions re-audit (2026-12-24)
+
+The prior CI-PERMISSIONS-001 wording was a false positive and is corrected. A complete pass over the seven workflow files in current fork/main found:
+
+- ci.yml, mobile.yml, build-app.yml, models.yml, nix.yml, and release.yml default to top-level `permissions: contents: read`.
+- The publishing jobs that need repository writes declare `contents: write` at job scope rather than granting it to the whole workflow.
+- terms.yml sets top-level `permissions: {}`; its `confirmed` job declares only the rights it needs for the CLA/signature confirmation flow, while `signed-off` has `pull-requests: read` only.
+- terms.yml uses `pull_request_target`, but its comments and workflow structure explicitly avoid checking out or executing pull-request code. The third-party contributor-assistant action is pinned to a full commit SHA.
+- Mobile signing secrets are injected only in a dedicated signing step guarded by `inputs.sign && matrix.ship`; the workflow comments and conditions keep signing secrets out of ordinary PR builds.
+
+CI-PERMISSIONS-001 should therefore be treated as **not substantiated / closed as a finding** on current fork/main, not as an open vulnerability. Residual review: audit the pinned contributor-assistant action's exact commit and confirm the permissions are still least-privilege for every API call.
+
+**Execution state:** the GitHub Actions workflow definitions are active and include push/workflow_dispatch triggers. However, the repository Actions API returned `total_count: 0` workflow runs for branch `main` when queried in this pass. No build or test result can be inferred from that.

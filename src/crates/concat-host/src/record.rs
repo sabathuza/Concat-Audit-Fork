@@ -787,6 +787,47 @@ mod tests {
     }
 
     #[test]
+    fn a_recording_does_not_truncate_an_existing_output_file() {
+        let path = temp("existing");
+        std::fs::write(&path, b"keep existing content").expect("existing file");
+        assert!(WavWriter::create(&path, 48_000).is_err());
+        assert_eq!(std::fs::read(&path).expect("still exists"), b"keep existing content");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_recording_refuses_a_symlink_output_without_touching_its_target() {
+        use std::os::unix::fs::symlink;
+        let target = temp("symlink-target");
+        let link = temp("symlink-output");
+        std::fs::write(&target, b"keep target content").expect("target");
+        symlink(&target, &link).expect("output symlink");
+        assert!(WavWriter::create(&link, 48_000).is_err());
+        assert_eq!(std::fs::read(&target).expect("target remains"), b"keep target content");
+        assert!(std::fs::symlink_metadata(&link).expect("link remains").file_type().is_symlink());
+        let _ = std::fs::remove_file(&link);
+        let _ = std::fs::remove_file(&target);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn repair_refuses_a_symlink_without_modifying_the_recording_target() {
+        use std::os::unix::fs::symlink;
+        let target = temp("repair-target");
+        let link = temp("repair-link");
+        let mut writer = WavWriter::create(&target, 48_000).expect("recording");
+        writer.write(&[1, 2, 3]).expect("samples");
+        drop(writer);
+        let before = std::fs::read(&target).expect("partial recording");
+        symlink(&target, &link).expect("repair symlink");
+        assert!(repair(&link).is_err());
+        assert_eq!(std::fs::read(&target).expect("target unchanged"), before);
+        let _ = std::fs::remove_file(&link);
+        let _ = std::fs::remove_file(&target);
+    }
+
+    #[test]
     fn stereo_mixes_down_to_the_mean_at_the_gain() {
         let mono = mix_down([0.5, 0.5, -1.0, 0.0, 0.25].into_iter(), 2, 1.0);
         // The fifth sample is half a frame and is not written.

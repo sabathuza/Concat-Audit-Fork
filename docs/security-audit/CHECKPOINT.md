@@ -1166,3 +1166,9 @@ Regression tests cover a pre-existing project folder with an assets symlink, a s
 ### Template instantiation and project creation path canonicalization
 
 The API now canonicalizes and re-checks the selected parent location before both ProjectCreate and ProjectInstantiate, then passes only the canonical parent to the host. This aligns their path handling with ProjectOpen and avoids keeping an in-root symlink alias in the returned session/lock path. The Unix API test verifies a project created through a symlink alias is actually stored and held under the canonical path. Commits: 9a8cd969982c135a265484807e82667feddaa145 and 5755aca244a752cbe3d4060d9e3a3acc72b2489d. No Rust tests/build have been run.
+
+### Current fork: carried-effect directory symlink write/delete boundary
+
+A further project-save sink exists in current fork/main's carried-effects feature (this file is absent from upstream v0.2.14, so do not attribute it to that release). `Session::write_save()` calls `carried::carry()`; it previously trusted `project/effects` and used `create_dir_all()`, `std::fs::copy()`, and package pruning beneath that path. If `effects` is a symlink to an outside directory, saving a project that references a loaded library/user effect can copy package files outside the project and can prune external package folders.
+
+Fork fix: `carry()` now refuses a non-directory, symlink, or Windows reparse-point at the project effects root before either copying or pruning. `copy_package()` creates the effects/staging directories without following existing entries, copies only regular source files, and uses `create_new` for each destination. Added a Unix regression test with an outside package folder and an effects symlink; it asserts no package is copied or pruned and the symlink remains. Commits: d0e0a026403ef64d02eaebddc7130d3ff0a1e970 (implementation), 3348685ead64366a27887020164ee33a8138b05c (match correction). No Rust test/build run.

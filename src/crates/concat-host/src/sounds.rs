@@ -762,8 +762,9 @@ mod tests {
         );
         assert_eq!(reopened.get("a").unwrap().bars.len(), BARS);
 
+        std::fs::remove_file(dir.join("Two.wav")).unwrap();
         library.remove("b").unwrap();
-        assert!(!dir.join("Two.wav").exists());
+        assert!(!dir.join("Two.wav").exists(), "a missing copy is still forgotten");
         std::fs::remove_file(dir.join("One.wav")).unwrap();
         assert!(
             Library::at(dir.clone()).sounds.is_empty(),

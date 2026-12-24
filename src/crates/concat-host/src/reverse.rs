@@ -55,6 +55,77 @@ pub struct ReverseRequest {
     pub target: PathBuf,
 }
 
+/// Cache components from the nearest project `cache` root through the reverse folder.
+fn reverse_directory_chain(path: &Path) -> Vec<PathBuf> {
+    let mut chain = vec![path.to_path_buf()];
+    let mut current = path;
+    while current.file_name().and_then(|name| name.to_str()) != Some("cache") {
+        let Some(parent) = current.parent() else { break };
+        if parent == current { break; }
+        current = parent;
+        chain.push(current.to_path_buf());
+    }
+    chain.reverse();
+    chain
+}
+
+fn is_real_reverse_directory(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else { return false };
+    if !metadata.is_dir() || metadata.file_type().is_symlink() { return false; }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes() & 0x400 != 0 { return false; }
+    }
+    true
+}
+
+fn is_safe_reverse_directory(path: &Path) -> bool {
+    reverse_directory_chain(path).iter().all(|part| is_real_reverse_directory(part))
+}
+
+fn ensure_reverse_directory(path: &Path) -> Result<(), String> {
+    for part in reverse_directory_chain(path) {
+        match std::fs::symlink_metadata(&part) {
+            Ok(metadata) => {
+                if !metadata.is_dir() || metadata.file_type().is_symlink() {
+                    return Err(format!("refusing linked or non-directory reverse cache {}", part.display()));
+                }
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::MetadataExt;
+                    if metadata.file_attributes() & 0x400 != 0 {
+                        return Err(format!("refusing reparse-point reverse cache {}", part.display()));
+                    }
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::create_dir(&part).map_err(|error| format!("{}: {error}", part.display()))?;
+            }
+            Err(error) => return Err(format!("{}: {error}", part.display())),
+        }
+    }
+    Ok(())
+}
+
+fn is_regular_reverse_file(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else { return false };
+    metadata.is_file() && !metadata.file_type().is_symlink()
+}
+
+fn reserve_reverse_partial(path: &Path) -> Result<std::fs::File, String> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {
+            std::fs::remove_file(path).map_err(|error| format!("{}: {error}", path.display()))?;
+        }
+        Ok(_) => return Err(format!("refusing linked or non-file reverse partial {}", path.display())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("{}: {error}", path.display())),
+    }
+    std::fs::OpenOptions::new().write(true).create_new(true).open(path)
+        .map_err(|error| format!("could not reserve {} exclusively: {error}", path.display()))
+}
+
 /// The reverse service: the one-job slot.
 pub struct Reversers {
     gate: Arc<SingleFlight>,
@@ -125,17 +196,15 @@ impl Reversers {
         request: &ReverseRequest,
         progress: &mut dyn FnMut(f32),
     ) -> Result<PathBuf, Halt> {
-        if request.target.is_file() {
+        let folder = request.target.parent().ok_or_else(|| "reverse target has no parent".to_owned())?;
+        ensure_reverse_directory(folder)?;
+        if is_regular_reverse_file(&request.target) {
             return Ok(request.target.clone());
         }
         if !request.start.is_finite() || !request.duration.is_finite() || request.duration <= 0.0 {
             return Err("nothing to reverse".into());
         }
         let job = self.gate.begin("reverse")?;
-        if let Some(folder) = request.target.parent() {
-            std::fs::create_dir_all(folder)
-                .map_err(|error| format!("{}: {error}", folder.display()))?;
-        }
         progress(0.0);
         if request.audio_only {
             sound(request)?;
@@ -181,6 +250,8 @@ fn land(partial: &Path, target: &Path, written: Result<(), String>) -> Result<()
 /// with `areverse` on it.
 fn sound(request: &ReverseRequest) -> Result<(), String> {
     let partial = request.target.with_extension("part.m4a");
+    let reservation = reserve_reverse_partial(&partial)?;
+    drop(reservation);
     let written = mix_to_file(
         &[span_clip(request, "areverse")],
         request.duration,
@@ -263,8 +334,10 @@ fn footage(
         }
 
         // Pass two: the segments last to first, into the copy.
+        let reservation = reserve_reverse_partial(&partial_video)?;
         let mut encoder = Encoder::create(&partial_video, width, height, rate, &copy_options())
             .map_err(|error| error.to_string())?;
+        drop(reservation);
         let mut written = 0u64;
         let encoded = (|| -> Result<(), Halt> {
             for segment in segments.iter().rev() {
@@ -303,12 +376,18 @@ fn footage(
     }
     let partial_audio = request.target.with_extension("part.m4a");
     let partial_muxed = request.target.with_extension("muxed.part.mp4");
+    let audio_reservation = reserve_reverse_partial(&partial_audio)?;
+    drop(audio_reservation);
     let muxed = mix_to_file(
         &[span_clip(request, "areverse")],
         request.duration,
         &partial_audio,
     )
-    .and_then(|()| mux(&partial_video, &partial_audio, &partial_muxed))
+    .and_then(|()| {
+        let reservation = reserve_reverse_partial(&partial_muxed)?;
+        drop(reservation);
+        mux(&partial_video, &partial_audio, &partial_muxed)
+    })
     .map_err(|error| error.to_string());
     let _ = std::fs::remove_file(&partial_video);
     let _ = std::fs::remove_file(&partial_audio);
@@ -331,6 +410,7 @@ fn write_segment(
         return Ok(());
     };
     let (width, height) = (first.width(), first.height());
+    let reservation = reserve_reverse_partial(&path)?;
     let written = Encoder::create(&path, width, height, rate, &segment_options())
         .and_then(|mut encoder| {
             for frame in held.iter().rev() {
@@ -339,6 +419,7 @@ fn write_segment(
             encoder.finish()
         })
         .map_err(|error| error.to_string());
+    drop(reservation);
     held.clear();
     match written {
         Ok(()) => {

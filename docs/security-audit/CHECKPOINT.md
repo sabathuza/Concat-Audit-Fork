@@ -2204,3 +2204,11 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 - The resolver continues to use the upstream default string resolver after the containment check, so image-format validation remains upstream behavior. Data URLs are unchanged. No network fetch was introduced.
 - Validation: exact upstream v0.48.1 source was inspected; Concat patch and tests are committed to the remediation branch. Tests, Clippy, Windows CI, and Android CI have not yet been observed as passing. The PR is open as a draft so the repository's CI can exercise Linux and Windows engine tests and Android builds/emulator smoke checks.
 - Remaining concerns: aggregate multi-file Android import quota and partial multi-file adoption behavior; backup runtime verification on Android 12+ and legacy backup; Windows filesystem import resource bounds beyond SVG path containment; FFmpeg demuxer/protocol behavior remains unverified.
+
+## Pull request and CI follow-up — 2026-12-24 WIB
+
+- Pull request #8 is open and marked ready for review: https://github.com/sabathuza/Concat-Audit-Fork/pull/8. It is not merged.
+- The repository's `.github/workflows/ci.yml` is active and its configured PR checks include Linux engine tests/lints plus Windows desktop engine tests; `.github/workflows/mobile.yml` builds Android arm64/x86_64 and runs Android API 30/35 emulator smoke checks.
+- After marking PR #8 ready, queried GitHub Actions runs for head `9571201fe2d534ef57424cec690ed2bc9bd66da5`; GitHub returned zero workflow runs and the combined commit status is empty. Therefore no CI/build/test result is available yet; do not treat this as pass or fail.
+- The PR includes the Android backup exclusions, Android per-file import cap/tests, and shared Rust SVG path confinement/tests. The PR head remains `security/android-import-size-limit`; base/default branch remains unchanged.
+- Exact upstream `v0.48.1` resolver source confirms default local-file path loading and no URL fetching. The Concat fix canonicalizes both resource root and target and confines image loads to the resource root. Added traversal, absolute-path, and symlink regression tests; these remain unexecuted pending CI.

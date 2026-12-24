@@ -1450,3 +1450,14 @@ Source formatting follow-up: latest `titles.rs` blob `0d9c7431e2e9ee905ef2b6d35b
 - **Completed:** cache-chain validation; linked/non-regular file filtering; exclusive writes; fail-closed clear; Unix regression tests defined.
 - **Not completed:** tests/build/clippy/fmt/runtime; Windows runtime validation; concurrent replacement hardening.
 - **Next queue:** audit job Tripwire marker handling and continue remaining `concat-vision`/project cache writers.
+
+
+## Checkpoint — 2026-12-24 — TRIPWIRE-SYMLINK-001
+
+- **Status:** `K:44-1-0-1-0` — source finding confirmed against upstream and fork pre-patch; remediation and tests committed; verification pending.
+- **Finding:** `TRIPWIRE-SYMLINK-001`; job marker writes, reads, and removals followed linked directories or marker files.
+- **Evidence:** upstream `jub0t/Concat@v0.2.14` blob `9e82ba932dab5a716563fad1f5be2504cded22e5`; fork pre-patch was identical.
+- **Patch commits:** `57ca33e00cb2c49876a59e603e76c81f04525b2c`; tests `a3026bdcad9b8feca94f17f21033be5ff1f151a3`; latest source blob `ec4f7aeaffefac81f53a7203327c825ab42c6a4c`.
+- **Completed:** cache-chain validation; exclusive marker creation; linked marker filtering; guarded clear/drop; Unix regression tests defined.
+- **Not completed:** tests/build/clippy/fmt/runtime; Windows runtime validation; concurrent replacement hardening; review of existing-marker behavior across concurrent processes.
+- **Next queue:** inspect remaining `concat-vision` store/caches and project-derived outputs; then reconcile all new patch semantics before final test planning.

@@ -2168,3 +2168,20 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 5. Windows: continue prioritizing filesystem resolver behavior and local media import resource bounds.
 
 - No application code was changed. This entry is static source/dependency review plus documentation review; no builds, test suites, emulator tests, or Windows runtime tests were run.
+
+## Remediation branch — Android picked-file byte ceiling (2026-12-24 WIB)
+
+- Branch: `security/android-import-size-limit`, based on audit checkpoint `29ba3eaa2e0b67db831b8f402424142250501ac2`.
+- Changed `android-native/app/src/main/java/app/concat/editor/ui/editor/MediaImport.kt`: streaming copy now enforces a hard 1 GiB per-picked-file ceiling (`MAX_PICKED_FILE_BYTES`) while bytes are read. The check does not trust ContentProvider size metadata; the file that crosses the ceiling is rejected before the excess chunk is written, and the existing failure cleanup removes the partial target.
+- The ceiling applies to every Android path using `withPickedFile` (media import, replace, cover picture, and subtitle import), not only multi-select import.
+- Changed `android-native/app/src/test/java/app/concat/editor/ui/editor/MediaImportTest.kt`: added tests for rejecting an over-limit stream and cleaning its partial file, and accepting a stream exactly at the configured limit.
+- The 1 GiB ceiling preserves the previously discussed 450 MB test case while bounding an individual provider stream. It is a conservative first guardrail, not a complete storage policy.
+- **Not yet implemented:** aggregate batch byte quota, maximum number of selected files, free-space preflight, bounded stream read deadline, multi-file adoption rollback, Android backup exclusions, SVG resolver containment, and FFmpeg protocol restrictions.
+- **Validation:** source changes were written to the GitHub branch and re-fetched for review. Tests have been added but have **not been run**; no Gradle build, emulator test, or Windows runtime test has been performed. The existing `mobile.yml` pull-request workflow is configured to build Android arm64 and x86_64 and run API 30/35 emulator smoke tests when a PR is opened; no PR has been opened and no CI result exists for this branch.
+- No production release or upstream repository was changed. The default branch remains unchanged; this work is isolated on the remediation branch pending validation/review.
+
+### Next remediation steps
+1. Add aggregate multi-file import limits and verify failure behavior for partially adopted batches.
+2. Inspect and test the merged release manifest, then apply a targeted backup policy that excludes source media without accidentally excluding projects/settings.
+3. Add SVG resolver containment tests and a narrow fix that preserves legitimate sibling assets.
+4. Add bounded FFmpeg probing and local-only protocol policy after confirming required import formats on Android and Windows.

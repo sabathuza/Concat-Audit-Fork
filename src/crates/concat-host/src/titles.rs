@@ -454,15 +454,16 @@ impl Titles {
             .previews
             .join(format!("card-{:016x}", crate::media::fnv1a(&bytes)));
         let index = folder.join("card.json");
-        if let Some(frames) = is_regular_cache_file(&index).then(|| std::fs::read(&index).ok()).flatten()
-            .or_else(|| None)
+        if let Some(frames) = is_regular_cache_file(&index)
+            .then(|| std::fs::read(&index))
+            .and_then(Result::ok)
             .and_then(|bytes| serde_json::from_slice::<Vec<CardIndex>>(&bytes).ok())
         {
             let frames: Vec<CardFrame> = frames
                 .into_iter()
                 .map(|frame| frame.frame(&folder))
                 .collect();
-            if frames.iter().all(|frame| frame.base.is_file()) {
+            if frames.iter().all(|frame| is_regular_cache_file(&frame.base)) {
                 return Ok(CaptionCard { still, frames });
             }
         }
@@ -845,7 +846,7 @@ impl Titles {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(&key)
-            && png.is_file()
+            && is_regular_cache_file(&png)
         {
             return Some((png, art.clone()));
         }
@@ -1398,6 +1399,9 @@ fn sweep(dir: &Path, keep: usize) {
 }
 
 fn read_block(side: &Path, width: u32, height: u32) -> Option<Art> {
+    if !is_regular_cache_file(side) {
+        return None;
+    }
     let text = std::fs::read_to_string(side).ok()?;
     let value: serde_json::Value = serde_json::from_str(&text).ok()?;
     let offset = |name: &str| value.get(name).and_then(|v| v.as_i64()).unwrap_or(0) as i32;
@@ -2696,4 +2700,22 @@ fn grown(style: &mut TitleStyle, by: f64) {
     style.background_padding_x *= by;
     style.background_padding_y *= by;
     style.background_radius *= by;
+    #[cfg(unix)]
+    #[test]
+    fn title_cache_refuses_a_symlinked_root_without_touching_its_target() {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir().expect("app data");
+        let outside = tempfile::tempdir().expect("outside");
+        let sentinel = outside.path().join("sentinel.png");
+        std::fs::write(&sentinel, b"outside").expect("sentinel");
+        symlink(outside.path(), root.path().join("titles")).expect("linked title cache");
+        let dirs = AppDirs::under(root.path());
+        let titles = Titles::new(&dirs);
+        assert!(
+            titles.caption_preview(crate::caption_styles::classic(), "hello").is_err(),
+            "a linked cache root is refused"
+        );
+        assert_eq!(std::fs::read(&sentinel).expect("sentinel remains"), b"outside");
+    }
+
 }

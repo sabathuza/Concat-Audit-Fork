@@ -472,11 +472,14 @@ mod tests {
         std::fs::create_dir(&outside).expect("outside");
         let source = dir.join("take.wav");
         std::fs::write(&source, wav(&tone(2.0, 0.5), SAMPLE_RATE)).expect("source");
+        let external_library = outside.join("voices");
+        std::fs::create_dir(&external_library).expect("external library");
         let library = dir.join("voices");
-        symlink(&outside, &library).expect("voice library symlink");
-        let external_voice_dir = outside.join("voice-entry");
-        std::fs::create_dir(&external_voice_dir).expect("external voice");
-        let external_victim = external_voice_dir.join("sample.wav");
+        symlink(&external_library, &library).expect("voice library symlink");
+        let external_voice_dir = library.join("voice-entry");
+        let actual_external_voice_dir = external_library.join("voice-entry");
+        std::fs::create_dir(&actual_external_voice_dir).expect("external voice");
+        let external_victim = actual_external_voice_dir.join("sample.wav");
         std::fs::write(&external_victim, b"keep").expect("external sample");
         assert!(list(&library).is_empty());
         assert!(save(&library, "Narrator", &source, 0.0, None, None).is_err());

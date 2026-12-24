@@ -512,16 +512,22 @@ fn attempt(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<(u64, u64), Stopped> {
-    use std::io::{Read, Write};
+    use std::io::{Read, Seek, SeekFrom, Write};
 
     let local = |message: String| Missed {
         message,
         cause: None,
         proxy: None,
     };
-    let already = std::fs::metadata(partial)
-        .map(|meta| meta.len())
-        .unwrap_or(0);
+    // Open the partial once, without following a final-component symlink or
+    // Windows reparse point. Keep this handle for the whole transfer so a
+    // planted partial cannot redirect File::create/append to another file.
+    let mut file = open_partial(partial)
+        .map_err(|error| local(format!("could not write {}: {error}", partial.display())))?;
+    let already = file
+        .metadata()
+        .map_err(|error| local(format!("could not inspect {}: {error}", partial.display())))?
+        .len();
 
     // A read timeout: a stalled connection blocks in `read` with the
     // cancel flag unreachable, and thirty seconds without a byte means
@@ -566,12 +572,12 @@ fn attempt(
     } else {
         (0, remaining.unwrap_or(estimate))
     };
-    let mut file = if resumed {
-        std::fs::OpenOptions::new().append(true).open(partial)
+    if resumed {
+        file.seek(SeekFrom::End(0))
     } else {
-        std::fs::File::create(partial)
+        file.set_len(0).and_then(|()| file.seek(SeekFrom::Start(0)).map(|_| 0))
     }
-    .map_err(|error| local(format!("could not write {}: {error}", partial.display())))?;
+    .map_err(|error| local(format!("could not prepare {}: {error}", partial.display())))?;
 
     let mut reader = response.into_reader();
     let mut buffer = [0u8; 64 * 1024];
@@ -609,6 +615,50 @@ fn attempt(
         }));
     }
     Ok((received, received.max(total)))
+}
+
+/// Opens a download partial as a regular file without following a final
+/// symlink/reparse point. The handle is retained by the caller while bytes
+/// are streamed, so the path is not reopened for writing after a check.
+fn open_partial(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "the partial download is a reparse point",
+            ));
+        }
+    }
+
+    if !metadata.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "the partial download is not a regular file",
+        ));
+    }
+    Ok(file)
 }
 
 /// Checks a finished download against the digest the table carries.

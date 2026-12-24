@@ -713,9 +713,12 @@ impl Api {
         video: VideoSettings,
     ) -> Result<EditorView, ApiError> {
         self.writable(location)?;
+        let canonical_location = resolved(Path::new(location));
+        let canonical_location = canonical_location.to_string_lossy().into_owned();
+        self.writable(&canonical_location)?;
         let frame = video.doc().map_err(ApiError::invalid)?;
         let info = projects::create(
-            location,
+            &canonical_location,
             name,
             video.width,
             video.height,
@@ -870,6 +873,9 @@ impl Api {
         fills: Vec<Fill>,
     ) -> Result<EditorView, ApiError> {
         self.writable(location)?;
+        let canonical_location = resolved(Path::new(location));
+        let canonical_location = canonical_location.to_string_lossy().into_owned();
+        self.writable(&canonical_location)?;
         // Every file is probed before anything is made, so a bad path
         // refuses the whole request rather than leaving a folder behind.
         let fills = fills
@@ -885,8 +891,8 @@ impl Api {
                 })
             })
             .collect::<Result<Vec<SlotFill>, ApiError>>()?;
-        let info =
-            templates::instantiate(template, location, name, fills).map_err(ApiError::failed)?;
+        let info = templates::instantiate(template, &canonical_location, name, fills)
+            .map_err(ApiError::failed)?;
         self.adopt(info)
     }
 

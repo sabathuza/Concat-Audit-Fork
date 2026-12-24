@@ -1972,3 +1972,40 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 - Recommended mitigation: explicitly restrict protocols for untrusted media probe (typically local file only unless remote media is a deliberate feature), restrict demuxers where compatible, set an interrupt/deadline and size limits, and add regression tests for nested playlist references. Validate compatibility with legitimate media formats before enforcing.
 - No runtime network request test, SSRF reproduction, exploit PoC, patch, build, or test was performed.
 
+
+
+### Scope adjustment and Android/Windows-focused review — 2026-12-24
+
+#### Audit scope
+- Owner requested focus on Android and Windows because Concat is for personal use, not public distribution.
+- Going forward, prioritize Android and Windows source paths, runtime behavior, import/export, storage, updater, and local data safety.
+- Do not spend time building or testing macOS/Linux-specific code. Review shared code only when it materially affects Android/Windows or is quick and important.
+- This is a scope/prioritization change, not a claim that all other platforms have been audited.
+
+#### Windows drag/drop and media import
+- `src/crates/concat/src/platform.rs`, blob `ee7a893eb0b6e446416e0c201a98b7ada4b447cf`: Windows uses winit `WindowEvent::DroppedFile`; every dropped path is appended to `DropHandler.pending`, and `about_to_wait()` drains the whole vector to the app callback.
+- `src/crates/concat/src/panes/media_bin.rs`, blob `c38e9866cba875ffe33e8fe7ed4a0906565f25d2`: `MediaMsg::Import` probes every path and collects all results; no count/aggregate-size/deadline cap at this layer.
+- File > Import has no extension filter in `src/crates/concat/src/lib.rs`; the Import Media dialog has a media extension filter.
+- This confirms the desktop batch-import hardening concern applies to Windows (not just the earlier Wayland path). It remains a **local user-mediated resource-exhaustion candidate**, not a demonstrated crash or vulnerability.
+- Personal-use context lowers exposure to untrusted remote attackers, but a large accidental selection or malformed media file can still affect the owner's own app/data.
+
+#### Windows Clear Cache / reparse-point review
+- `src/crates/concat-host/src/projects.rs`, blob `363bd548377acb29367d1995acdc4599b2998dde`: `clear_cache()` rejects a cache root that is a symlink or Windows reparse point. Recursive `sweep_dir()` uses `DirEntry::file_type()` and only recurses when `file_type.is_dir()`; otherwise it removes the entry as a file.
+- Rust standard-library source/docs consulted: `DirEntry::file_type()` does not follow symlinks; Windows implementation classifies name-surrogate reparse points (including directory symlinks/junction-style mount points) as symlink-like, not ordinary directories. Web refs: `turn683914search0`, `turn683914search1`.
+- Source-level assessment: **no junction-following path found in the reviewed cache sweep**. A reparse entry should not be recursed into as a normal directory; removal may fail safely for some directory reparse types, but should not traverse the target.
+- This is not a runtime Windows confirmation. No junction/reparse fixture was created, no deletion test was run on Windows, and no patch is indicated from current evidence.
+- Existing Rust tests include Unix symlink-root coverage, but the reviewed test suite does not show a Windows junction-specific test. A Windows regression test would be useful but is lower priority than Android/Windows media import limits and FFmpeg probing.
+
+#### Windows installer/updater spot check
+- `src/crates/concat-host/src/updates.rs`, blob `1146888a91c9a28a5932b8bf998ffb1cf87992c6`: Windows installer selection distinguishes Setup via adjacent `unins000.exe` and MSI via Program Files location. Package names are rejected if empty, dot-prefixed, or containing slash, backslash, or colon; the check is repeated at download boundary. Staging folder refuses a symlink/reparse-point final component. Downloaded package SHA-256 is checked against release manifest before launch.
+- Windows Setup launch invokes the downloaded package directly; MSI launch invokes `msiexec /i <package>`. This is the intended install flow. Integrity still relies on the HTTPS-delivered GitHub release manifest and the repository/release publishing account; no independent signature verification of the manifest was found in this spot check.
+- No installer was run, no update package downloaded, no Windows UAC/elevation behavior tested, and no code patch/build performed.
+- Given personal-use scope, updater supply-chain review remains lower priority unless the user relies on in-app self-updates.
+
+#### Next Android/Windows priorities
+1. Android: establish practical limits for ContentResolver import copying and FFmpeg probe; test only with benign oversized/slow local fixtures if device/emulator access becomes available.
+2. Windows: controlled local HTTP listener test for whether an imported playlist triggers FFmpeg network access; no real internal/private target probing.
+3. Both: validate SVG local-image resource resolution with benign fixture files and confirm whether the rendered preview/export exposes the referenced image.
+4. Windows: add focused regression coverage for junction/reparse behavior only if a Windows runtime/test environment is available.
+- No new vulnerability was reproduced; no code patch, build, or runtime test was performed in this scope pass.
+

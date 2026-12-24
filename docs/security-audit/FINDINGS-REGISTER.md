@@ -206,3 +206,12 @@ A review of the new exclusive-copy path found a cleanup edge case: if `create_ne
 
 
 TITLE-CACHE follow-up: the initial regression test was corrected so it directly exercises the `data/titles` root guard (including `sweep` refusing a linked root and directory creation failing closed). Corrected test commit: `0193fd6b2aef9f593df856724111a729dbf88e41`; latest `titles.rs` blob: `8a7bc8cbdf7569b6e71416b16032b028a866f2bb`. The test remains unexecuted.
+
+## TEMPLATE-LIBRARY-SYMLINK-001 — templates library root symlink
+
+- **Status:** confirmed source-level finding in upstream v0.2.14 and fork before remediation; remediation committed, not runtime-verified.
+- **Evidence:** upstream `jub0t/Concat@v0.2.14` `src/crates/concat-host/src/templates.rs` blob `c981f9538a191b97034639aa67edc791b018ebf9`; fork pre-patch blob `5ffa12b551ee332496ae65c36ae0fff92b542a7e`.
+- **Cause:** `templates_dir(config)` resolves to `config/templates`. Upstream save called `create_dir_all` on bundle assets without validating the library root; the fork's prior hardening created the library directory but still did not reject a symlink at that root. `list` and `delete` also operated on the resolved library path. A linked library root therefore made normal template save/list/delete operate against an external directory.
+- **Impact / preconditions:** a local actor able to replace the final `config/templates` component with a symlink, followed by a template operation, could redirect template writes and expose or delete external template content. Not remotely triggerable without local filesystem access and user/app action.
+- **Fork remediation:** `26dada310d222c71998d1c4ce318d353dc20e78e` adds final-component directory/reparse-point validation to save/list/delete; `8a57be5ce6bdeead599201eba1dcf6c7017f434c` corrects the Unix regression fixture. Latest source blob: `bf8e6afb3b42e6b3878085cfe283c3bce8b9ed87`.
+- **Limitations:** path-based checks do not eliminate concurrent replacement races and do not confine parent components above `config/templates`. Tests/build/format/runtime were not run.

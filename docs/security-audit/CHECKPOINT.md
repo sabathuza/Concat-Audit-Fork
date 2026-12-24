@@ -1461,3 +1461,6 @@ Source formatting follow-up: latest `titles.rs` blob `0d9c7431e2e9ee905ef2b6d35b
 - **Completed:** cache-chain validation; exclusive marker creation; linked marker filtering; guarded clear/drop; Unix regression tests defined.
 - **Not completed:** tests/build/clippy/fmt/runtime; Windows runtime validation; concurrent replacement hardening; review of existing-marker behavior across concurrent processes.
 - **Next queue:** inspect remaining `concat-vision` store/caches and project-derived outputs; then reconcile all new patch semantics before final test planning.
+
+
+ENHANCE follow-up: `b3ab0a6ceaba6d78142371268e6024ba37212b00` releases the reserved partial-video handle immediately after FFmpeg opens the output; latest `enhance.rs` blob `6c82a62a4374553300039335bea2675a18245e7e`. Path-reopen TOCTOU remains; not executed.

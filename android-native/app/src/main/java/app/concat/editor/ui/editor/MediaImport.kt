@@ -4,6 +4,7 @@
 package app.concat.editor.ui.editor
 
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 
 /**
@@ -40,7 +41,11 @@ internal fun copyToMediaDirectory(
         }
         return checkNotNull(target)
     } catch (error: Throwable) {
-        target?.delete()
+        target?.let { failed ->
+            if (!failed.delete() && failed.exists()) {
+                error.addSuppressed(IOException("Could not remove partial media import: ${failed.absolutePath}"))
+            }
+        }
         throw error
     }
 }
@@ -56,7 +61,9 @@ internal suspend fun <T> withFileCleanupOnFailure(
     return try {
         action(file)
     } catch (error: Throwable) {
-        file.delete()
+        if (!file.delete() && file.exists()) {
+            error.addSuppressed(IOException("Could not remove unadopted media import: ${file.absolutePath}"))
+        }
         throw error
     }
 }

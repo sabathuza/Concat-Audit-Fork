@@ -473,6 +473,42 @@ fn copy_options() -> EncodeOptions {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn reverse_cache_refuses_a_symlinked_project_cache() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("concat-reverse-linked-root-{}", std::process::id()));
+        let outside = std::env::temp_dir().join(format!("concat-reverse-linked-outside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&outside);
+        std::fs::create_dir_all(&root).expect("root");
+        std::fs::create_dir_all(&outside).expect("outside");
+        let sentinel = outside.join("sentinel");
+        std::fs::write(&sentinel, b"keep").expect("sentinel");
+        symlink(&outside, root.join("cache")).expect("cache symlink");
+        assert!(ensure_reverse_directory(&root.join("cache")).is_err());
+        assert!(!is_safe_reverse_directory(&root.join("cache")));
+        assert_eq!(std::fs::read(&sentinel).expect("sentinel remains"), b"keep");
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reverse_partial_reservation_refuses_a_symlink() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("concat-reverse-linked-part-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("root");
+        let victim = root.join("victim");
+        let partial = root.join("segment.part.mp4");
+        std::fs::write(&victim, b"keep").expect("victim");
+        symlink(&victim, &partial).expect("partial symlink");
+        assert!(reserve_reverse_partial(&partial).is_err());
+        assert_eq!(std::fs::read(&victim).expect("victim remains"), b"keep");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn the_copy_is_named_after_the_file_and_the_span() {
         let dir = std::env::temp_dir().join(format!("concat-reverse-{}", std::process::id()));

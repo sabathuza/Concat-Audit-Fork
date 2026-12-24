@@ -402,3 +402,47 @@ This correction supersedes any implication that current-main `account.rs`/`packs
 5. Inspect shader entry-point validation, Naga validation flags, GPU limits and device-loss recovery in the renderer.
 6. Add explicit minimal GitHub Actions permissions in a separate proposed patch only after enumerating required scopes for checkout, cache, artifacts and reusable workflows.
 7. Verify repository rules for main, tags, release environments and workflow permissions via GitHub settings/API.
+
+
+## Additional review — 2026-12-24 (WIB), Android and server hardening
+
+### Android manifest and FileProvider re-check
+- Re-read exact files:
+  - android-native/app/src/main/AndroidManifest.xml
+  - android-native/app/src/main/res/xml/file_paths.xml
+- Confirmed manifest declares INTERNET, RECORD_AUDIO, foreground service permissions for mediaProcessing/dataSync, POST_NOTIFICATIONS, and WRITE_EXTERNAL_STORAGE capped at API 28.
+- MainActivity is exported as the launcher activity. ExportService and FileProvider are explicitly not exported.
+- FileProvider grants URI permissions only for configured paths:
+  - cache: exports/
+  - app files: app.concat.editor/logs/
+- This is a narrow allowlist; it does not expose the entire cache or files directory through FileProvider.
+- No SMS, contacts, location, or camera permission is declared in this manifest.
+- Remaining: inspect runtime permission request timing for RECORD_AUDIO, verify all generated FileProvider URIs are read-only and temporary grants only, and review Android 13+ media picker URI persistable permission handling. This pass does not establish that every URI grant is released promptly.
+
+### Automation server security note
+- Re-read Config and server module documentation. The server requires a token on every connection, including loopback, because other local processes can reach loopback.
+- Token is generated from OS randomness when not supplied; constant-time comparison and per-address throttling are documented in the implementation.
+- Default Config has no TCP address, so no listener is created unless explicitly configured.
+- The API write roots default to the user's home directory if none are configured; a caller with a valid token can therefore perform the API's supported write operations under that root. This is intended capability, but it reinforces why the token/discovery file must remain private and why connecting only trusted agents matters.
+
+### Release workflow clarification
+- Re-read release.yml and mobile.yml. Release trigger is version tags beginning v* or manual dispatch with a tag; the tag is checked against src/Cargo.toml.
+- CI is run against the selected tag before builds. Release waits for desktop and phone build workflows, then publishes a draft with contents:write isolated to the publish job.
+- Android signing secrets are passed to the reusable mobile workflow only on release; signing occurs in a separate step after the build, and PR runs do not receive the release key.
+- Mobile workflow itself explains that the shipping ARM64 APK is not directly executed in the x86_64 emulator smoke test; x86_64 is built and run instead. This is an explicit test coverage limitation, not a hidden failed test.
+- CI/mobile still do not declare explicit least-privilege permissions in the reviewed workflow headers/jobs; effective token access depends on GitHub repository/organization settings.
+
+## New/updated findings
+- ANDROID-FP-001 — Positive control: FileProvider is non-exported and allowlisted to exports cache and app log directory only.
+- ANDROID-PERM-001 — Positive control: no SMS, contacts, location, or camera permissions declared; microphone permission is declared for voiceover.
+- MCP-ROOTS-001 — Design note: valid local API token grants API operations within configured roots; default root is user home. Keep discovery file/token private and connect only trusted local agents.
+- CI-ANDROID-001 — Coverage limitation: release ARM64 APK is not the artifact directly run in emulator smoke; x86_64 build from same source is tested on API 30/35.
+
+## Next queue
+1. Trace Android runtime permission prompts and URI persistable-grant/release lifecycle.
+2. Trace FileProvider URI creation and confirm read-only flags, narrow URI grants, and cleanup.
+3. Complete Automation server startup/config caller inventory, especially non-loopback bind UI and discovery path permissions on Windows.
+4. Confirm ureq 2.12.1 redirect semantics and cross-origin Authorization behavior from locked crate source or isolated test.
+5. Continue shader GPU resource-limit and device-loss review.
+6. Map VirusTotal network destinations to source call sites; avoid inferring app behavior from shared Google/Cloudflare IP ownership alone.
+7. Prepare focused patches only after compatibility tests are written; no source changes in this checkpoint.

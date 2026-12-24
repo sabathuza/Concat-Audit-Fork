@@ -502,6 +502,32 @@ mod tests {
         assert_eq!(slots[1].media_id, b.to_string());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn copying_assets_refuses_a_symlinked_destination_directory() {
+        use std::os::unix::fs::symlink;
+
+        let scratch = tempfile::tempdir().expect("scratch");
+        let source = scratch.path().join("source");
+        let outside = scratch.path().join("outside");
+        let destination = scratch.path().join("project-assets");
+        std::fs::create_dir_all(&source).expect("source");
+        std::fs::create_dir_all(&outside).expect("outside");
+        std::fs::write(source.join("asset.bin"), b"template asset").expect("source asset");
+        let victim = outside.join("asset.bin");
+        std::fs::write(&victim, b"keep this").expect("victim");
+        symlink(&outside, &destination).expect("destination symlink");
+
+        assert!(copy_assets(&source, &destination).is_err());
+        assert_eq!(std::fs::read(&victim).expect("victim remains"), b"keep this");
+        assert!(
+            std::fs::symlink_metadata(&destination)
+                .expect("symlink remains")
+                .file_type()
+                .is_symlink()
+        );
+    }
+
     #[test]
     fn saving_packs_a_bundle_and_instantiating_fills_it() {
         let scratch = tempfile::tempdir().expect("scratch");

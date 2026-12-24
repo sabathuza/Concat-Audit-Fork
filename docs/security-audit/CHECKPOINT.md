@@ -1305,3 +1305,10 @@ After documentation updates, `updates.rs` received formatting-only commit `39610
 - **Validation:** exact upstream v0.2.14 file fetched and confirmed; fork source re-fetched after patch. Test/build/runtime reproduction not run. Guard is final-component only; concurrent replacement and parent-directory symlinks remain open.
 - **Earlier findings in this session:** template save symlink, pack metadata symlink, pack effects-directory symlink; patches committed and tests source-added but unexecuted.
 - **Status:** audit in progress `K:M-N-O-Q-Z`.
+### Legacy data migration symlink finding and patch (2026-12-24 16:12 WIB)
+
+- **New confirmed finding:** `DATA-MIGRATION-SYMLINK-001`, present in upstream v0.2.14 and fork before patch. Upstream `dirs.rs` blob `17ab10fba7e1924c51ab014f7edca0840a4c2eb0` used `old.is_dir()` and `!new.exists()` before renaming legacy data children. `is_dir()` follows symlinks/junctions, so a planted legacy child symlink can be moved into the new app data tree and later treated as writable app storage. Windows `AppDirs::locate()` invokes this migration. Local write access to old app-data and a Windows migration event are required; no remote vector.
+- **Patch:** `e5cbbc6938fb9db0cc7cf09b879d23fa0de5352c` adds `is_real_directory()` using `symlink_metadata`, rejects symlinks/non-directories and Windows reparse points, and treats dangling destination links as occupied. Unix regression test `migration_does_not_adopt_a_symlinked_data_folder` checks the outside sentinel. Verified fork blob `dirs.rs`: `17a852d50cf480f1550827089da3d591a590a0ce`.
+- **Validation:** exact upstream v0.2.14 `dirs.rs` fetched and confirmed. Fork patch and test presence verified by source fetch. Test/build/runtime reproduction not run. Concurrent replacement and parent-root trust remain limitations.
+- **Other current-session findings:** `PROJECT-CACHE-SYMLINK-001` patched in `7a2cd7a878bfa8e377f69ce3dff897bb54e09f91`; template and pack symlink findings are also recorded and patched at source level.
+- **Status:** audit in progress `K:M-N-O-Q-Z`.

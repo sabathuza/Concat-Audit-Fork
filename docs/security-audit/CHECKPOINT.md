@@ -1004,3 +1004,17 @@ No Rust build/test execution has been performed. This closes the source-level em
 Corrected CI-PERMISSIONS-001: the previous statement that CI/mobile workflows lacked top-level least-privilege permissions was inaccurate. All seven current fork/main workflows were inspected. Six set top-level `contents: read`; `terms.yml` sets top-level `permissions: {}`. Jobs that publish or update the terms confirmation branch grant write permissions only at job scope. The terms workflow's privileged `pull_request_target` job does not check out or execute PR code; its external contributor-assistant action is pinned by full SHA. Android signing secrets are injected only into the dedicated, guarded signing step.
 
 Disposition: CI-PERMISSIONS-001 is closed as **not substantiated** on current fork/main, with a residual supply-chain review of the pinned CLA action. The GitHub Actions API reports zero runs for branch main at the time of this check; no tests/builds have been verified.
+
+### New finding: CLA check does not paginate pull-request commits
+
+Reviewed the pinned external action used by the upstream v0.2.14 `.github/workflows/terms.yml`:
+
+- Action: `contributor-assistant/github-action`
+- Pinned commit: `ca4a40a7d1004f18d9960b404b97e5f30a505a08`
+- Executed artifact: `dist/index.js`, blob `00fffc311fbc3026bda4126528fa92f39264adf6`
+- Its GraphQL query requests `commits(first: 100, after: $cursor)`, requests `pageInfo.endCursor/hasNextPage`, but executes only one request with an empty cursor and never follows the cursor.
+- The signed-off job separately uses `gh api --paginate` for DCO trailers, but that does not repair the CLA contributor list.
+
+Finding **CI-CLA-PAGINATION-001**: a contributor whose commits occur only after the first 100 in a PR can be omitted from the CLA check. This is a contributor-policy enforcement gap, not an application runtime vulnerability. It applies to the exact v0.2.14 source tag and current fork/main because the terms workflow file is identical.
+
+Recommended remediation: replace or wrap the action with a paginated commit enumeration, fail closed if `hasNextPage` remains true and all pages have not been processed, and test a PR with more than 100 commits and an unsigned contributor on a later page. No workflow patch was made in this pass.

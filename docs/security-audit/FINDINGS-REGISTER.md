@@ -215,3 +215,6 @@ TITLE-CACHE follow-up: the initial regression test was corrected so it directly 
 - **Impact / preconditions:** a local actor able to replace the final `config/templates` component with a symlink, followed by a template operation, could redirect template writes and expose or delete external template content. Not remotely triggerable without local filesystem access and user/app action.
 - **Fork remediation:** `26dada310d222c71998d1c4ce318d353dc20e78e` adds final-component directory/reparse-point validation to save/list/delete; `8a57be5ce6bdeead599201eba1dcf6c7017f434c` corrects the Unix regression fixture. Latest source blob: `bf8e6afb3b42e6b3878085cfe283c3bce8b9ed87`.
 - **Limitations:** path-based checks do not eliminate concurrent replacement races and do not confine parent components above `config/templates`. Tests/build/format/runtime were not run.
+
+
+Source formatting follow-up (no semantic change): latest `titles.rs` blob `0d9c7431e2e9ee905ef2b6d35b1333f867e80b46` (commit `03f2244bbfb767b6f7ca31bade0900fa9d889fb6`); latest `templates.rs` blob `d9e96c9d37fb8fbf11699f26b8c6926bdc07b967` (commit `ef9c26588c60ccc3862b7e12c507c67cf16926cd`). No tests or formatter were run.

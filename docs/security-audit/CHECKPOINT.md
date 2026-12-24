@@ -2185,3 +2185,13 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 2. Inspect and test the merged release manifest, then apply a targeted backup policy that excludes source media without accidentally excluding projects/settings.
 3. Add SVG resolver containment tests and a narrow fix that preserves legitimate sibling assets.
 4. Add bounded FFmpeg probing and local-only protocol policy after confirming required import formats on Android and Windows.
+
+## Backup policy remediation — Android imported media (2026-12-24 WIB)
+
+- Owner decision: exclude imported source media from backup/restore transfer; retain normal backup behavior for the rest of app data.
+- `android-native/app/src/main/AndroidManifest.xml` now explicitly sets `android:allowBackup="true"`, `android:fullBackupContent="@xml/backup_rules"`, and `android:dataExtractionRules="@xml/data_extraction_rules"`.
+- Added `android-native/app/src/main/res/xml/backup_rules.xml`: legacy Auto Backup excludes only `<files-dir>/media/` (`domain="file"`, `path="media/"`).
+- Added `android-native/app/src/main/res/xml/data_extraction_rules.xml`: Android 12+ cloud backup and device-transfer sections each exclude only `domain="file"`, `path="media/"`.
+- `ConcatApplication.mediaDir` remains `File(filesDir, "media")`; projects remain under `getExternalFilesDir(null)/Concat` (or the app external-files fallback). The exclusions are scoped to the imported media subdirectory and do not disable backup globally.
+- Validation status: XML and manifest source files have been re-fetched from the remediation branch and reviewed. The merged release manifest, actual cloud backup/restore, and device-to-device transfer have not yet been executed. CI/build validation is pending a pull request.
+- The changes remain isolated on `security/android-import-size-limit`; no production/default branch merge or release has occurred.

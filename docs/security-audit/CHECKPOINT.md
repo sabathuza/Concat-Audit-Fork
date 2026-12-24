@@ -2072,3 +2072,24 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 - `MEDIA-FFMPEG-REMOTE-RESOURCE-001` therefore remains a **USER-MEDIATED NETWORK-ACCESS CANDIDATE, NOT CONFIRMED** for Windows. The source-level import path is reachable, but no Windows network request, private-address access, or SSRF behavior has been reproduced.
 - Next validation remains a benign playlist referencing only a controlled HTTP listener, imported through Windows File > Import. Prefer recording the actual FFmpeg library configuration (`avformat_configuration()` or equivalent build metadata) alongside observed listener requests. Do not probe third-party or private network targets.
 - No Windows FFmpeg binary was downloaded/executed, no runtime test, build, or patch was performed in this pass.
+
+## Follow-up review — Windows FFmpeg import/network boundary (2026-12-24 WIB)
+
+### Source facts reviewed
+- `src/crates/concat-media/src/probe.rs` (blob `07725809d8f56e044b1bbb9c452d1111393d8d43`): `probe()` calls `ffmpeg::format::input(&drawn)` directly after SVG preprocessing. No per-input FFmpeg options, protocol allowlist, format allowlist, interrupt callback, or explicit probe deadline are configured at this call site.
+- `src/crates/concat-media/Cargo.toml` (blob `e5586ef486798dcdf810749a9193f33d998635d4`): FFmpeg wrapper enables the `format` feature; no wrapper-level security feature or protocol restriction is configured here.
+- `scripts/ci/deps.lock` (blob `6f122941d37e47236c574a632f72122dc83ed195`): Windows x64 and ARM64 builds use BtbN FFmpeg 8.1.3 LGPL shared archives, pinned by URL and SHA-256. The lockfile does not record the archive's configure flags or a `--disable-network` / `--disable-protocols` guarantee.
+- `scripts/ci/fetch.sh` (blob `8bfda8439eade612d38c44dc89089482701ec53d`): verifies downloaded dependency bytes against the pinned SHA-256; this establishes byte consistency with the repository lock, not which protocols were compiled into that binary.
+- The Windows desktop import entry points and unrestricted File > Import / drag-drop route were reviewed in earlier sections of this checkpoint. A user-selected local playlist/container can therefore reach the same probe call without an application-level extension allowlist on the File > Import route.
+
+### FFmpeg behavior and assessment
+- FFmpeg's official protocol documentation says supported protocols are enabled by default at build time unless disabled, and that `protocol_whitelist` can constrain input protocols. This is generic FFmpeg behavior, not direct inspection of the exact BtbN archive's build configuration.
+- Consequently, the prior network-access hypothesis is strengthened but remains **NOT RUNTIME-CONFIRMED FOR THE PINNED WINDOWS BINARY**. A crafted, user-selected playlist (for example an HLS/M3U8 or another demuxer-supported manifest) may cause FFmpeg to request referenced resources while probing. No request to localhost, a private network, or an external endpoint has been demonstrated.
+- Classification: **USER-MEDIATED NETWORK-ACCESS / SSRF-LIKE CANDIDATE; exact packaged protocol support and reachability still unverified**. It is not evidence of an unauthenticated remote attacker path, and no data exfiltration has been shown.
+- Recommended controlled validation: on a Windows test machine, use a harmless playlist referencing only a test HTTP listener bound to loopback and observe whether importing the playlist causes a request. Do not test against real private-network services or third-party endpoints.
+- Recommended hardening: open untrusted media with a narrowly scoped protocol allowlist (normally local file input only, with only explicitly required nested protocols), set bounded probe/analyze sizes and a deadline/interrupt callback, and reject playlist/container types that are not needed by the product. Validate nested-protocol behavior so a playlist cannot escape the intended allowlist.
+- No Windows runtime test, binary `-buildconf` inspection, malicious playlist test, network capture, patch, build, or automated test was performed in this review.
+
+### Evidence and confidence
+- Confirmed: direct FFmpeg input call with no visible per-call protocol restrictions; pinned Windows FFmpeg archive identity/hash; generic FFmpeg default protocol behavior documented upstream.
+- Not confirmed: exact protocol set in the pinned BtbN archive; whether a specific playlist format is accepted by this exact build; whether probe initiates a network request; whether a request can reach sensitive services or disclose data.

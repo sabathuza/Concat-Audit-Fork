@@ -1548,3 +1548,41 @@ REVERSE follow-up: `5405a2f9ad76c8d71a4c361ed6b5f8491529e8be` reserves mux outpu
 - **Verification status:** GitHub Actions currently reports zero workflow runs; this is not proof that workflows are disabled. Local environment still lacks `rustc`, `cargo`, `rustfmt`, and Gradle. No source test, build, clippy, format, Android build, emulator, or runtime exploit reproduction has been performed.
 - **Unresolved engineering risks:** FFmpeg/audio writers reopen reserved pathnames; multiple directory guards use path-based checks rather than descriptor-relative traversal; Windows reparse behavior and cross-process collision/retry semantics remain untested. Preferences and font caches validate their final directories but do not fully constrain every ancestor above the application-owned directory.
 - **Next work queue:** continue app-layer project open/save, font/preset import and file chooser callsites; review all newly changed helpers for compile/API compatibility; once a suitable environment is available, run formatting, focused crate tests, workspace tests/clippy, Android Gradle verification, and Unix/Windows symlink regressions.
+
+
+
+## Supplemental updater review — 2026-12-24 19:44 WIB
+
+### Exact-release source comparison
+- Exact upstream tag reviewed: `jub0t/Concat@v0.2.14`.
+- Exact upstream `src/crates/concat-host/src/updates.rs` blob: `d1cb69c72df29c32c7d7a68eea3b641880bf1633`.
+- Current fork `src/crates/concat-host/src/updates.rs` blob: `cd77f5e4c8ea7ec3d79bc476f192e49703a0ae85`.
+- The fork's updater is materially hardened relative to the release tag: it rejects slash, backslash and colon in manifest package names; checks the final update staging directory against symlink/reparse-point substitution; and uses the hardened model-download partial-file opener and exclusive AppImage staging path. These are source observations, not runtime validation.
+
+### UPDATE-PACKAGE-API-001 — Open hardening question; no exploit confirmed
+- In both the release-tag code and current fork, `Package` has public fields and `download_package(&Package, ...)` joins `package.file` directly into `folder` to form the `.part` and final paths.
+- The fork validates names in `package_from_manifest()`, but the public download function does not repeat that validation at its own boundary. Thus a caller that constructs `Package` directly can bypass manifest validation. The normal manifest path is validated; a reachable untrusted caller constructing arbitrary `Package` has not been established.
+- Classification: API-boundary / defense-in-depth concern, not a confirmed remote path-traversal vulnerability. Next: inventory every production call site and add a direct-function regression test if the API can be called outside the validated manifest flow.
+
+### UPDATE-MACOS-SWAP-001 — Review open; race/cleanup concern, not confirmed symlink exploit
+- The exact v0.2.14 tag and current fork retain the same `swap_bundle()` structure: predictable sibling names `.app.new` and `.app.old`; best-effort `remove_dir_all` of both paths; `ditto` copies the mounted app to the staged path; then two renames swap the running bundle.
+- The code ignores cleanup errors and does not reserve a unique staging directory or explicitly verify the staged/retired entries as real directories before the copy/swap. Rust's `remove_dir_all` symlink behavior means the static sequence alone does not prove an outside-target deletion. A concurrent local actor able to modify the bundle's parent may still create race conditions; this has not been reproduced.
+- `replace_from_dmg()` also uses a predictable temp mount path `$TMPDIR/concat-update-<pid>`; safe ownership/creation behavior of the mountpoint has not yet been demonstrated.
+- Classification: local filesystem race / robustness hypothesis. No confirmed arbitrary file write or symlink-following behavior. Next: inspect macOS filesystem semantics and add adversarial tests or refactor to exclusive unique staging before claiming a finding.
+
+### UPDATE-TOCTOU-001 — Verify-then-path-rename hypothesis
+- Fork `download_package()` downloads into a partial path, calls `models::verify(&partial, ...)`, then renames that path to the final package name. The model downloader itself opens partial files with no-follow/reparse-point protections and retains the handle while streaming; however, verification and final rename operate on the pathname in separate operations.
+- A local actor able to modify the update staging directory could potentially replace the path between verification and rename, causing the final pathname to refer to bytes other than those hashed. Whether this is reachable depends on actual parent-directory permissions and concurrent local attacker capability; no exploit or runtime reproduction exists.
+- Classification: TOCTOU hypothesis / defense-in-depth. Next: inspect `AppDirs` data-directory creation and permissions, verify implementation of `models::verify`, and consider hashing the exact open file handle that is atomically moved or using a private directory/file ownership model.
+
+### Test and patch status
+- No updater source change was made in this supplemental review.
+- No Rust tests, macOS runtime test, race reproduction, build, or CI run was executed.
+- Do not mark any of the three items above as confirmed vulnerabilities. The existing AppImage staging patch remains source-reviewed but runtime-unverified.
+
+### Next queue
+1. Trace all production `download_package()` and `install()` callers; establish whether any untrusted data can construct `Package`.
+2. Inspect `AppDirs` data-directory permissions and `models::verify()`; assess whether an untrusted local process can write the updater directory.
+3. Reproduce or disprove verify/rename path replacement under the actual directory permissions; add a regression test if feasible.
+4. Review macOS `hdiutil` mountpoint behavior and `ditto` destination behavior with pre-planted symlink/file/directory paths; test failure rollback.
+5. Review shader loop termination issue already recorded in this checkpoint; prioritize a conditional-break adversarial test when the Rust/GPU test environment is available.

@@ -1053,3 +1053,9 @@ Work completed in this pass:
 **Verification state:** GitHub Actions API returned `total_count: 0` for `main` during this pass. No Rust/Gradle test, build, runtime reproduction, or GPU test has been run. All findings remain source-based unless explicitly noted. Upstream v0.2.14 is unchanged by fork commits.
 
 **Next highest-value work:** resolve CLA pagination by replacing/wrapping the action with a fully paginated contributor enumeration and an integration test; run fork CI for Rust and Android changes; then continue MCP TOCTOU race design and shader control-flow remediation. Do not close findings before tests and source/runtime confirmation.
+### Additional verification and documentation changes
+
+- Reconciled CI-PERMISSIONS-001 against exact upstream v0.2.14 workflows and current fork/main. Upstream CI/mobile/build-app lacked top-level read-only permissions; current fork/main now has top-level contents: read and release publication scopes contents: write at the job that needs it.
+- Added an Android JVM regression test for an InputStream close() failure after copy completion; the helper must delete only the new target. The earlier partial-copy test also confirms pre-existing media survives.
+- Added an explicit plaintext/TLS warning to fork docs/MCP.md: TCP JSON-RPC does not encrypt the token or payload, and remote use should be through SSH/VPN rather than a directly exposed listener. Commit 2857c0b335028031a4e4453ca4c5b83c3a9abc8a.
+- Opened draft PR #2 to request CI. The latest connector checks still report no workflow runs and no status checks for its head SHA. The PR is not merged; no tests have been verified.

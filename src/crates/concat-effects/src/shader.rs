@@ -1137,14 +1137,9 @@ fn bounded(
                 bounded(module, expressions, continuing)?;
             }
             naga::Statement::Block(inner) => bounded(module, expressions, inner)?,
-            naga::Statement::If {
-                condition,
-                accept,
-                reject,
-            } => {
+            naga::Statement::If { accept, reject, .. } => {
                 bounded(module, expressions, accept)?;
                 bounded(module, expressions, reject)?;
-                let _ = condition;
             }
             naga::Statement::Switch { cases, .. } => {
                 for case in cases {

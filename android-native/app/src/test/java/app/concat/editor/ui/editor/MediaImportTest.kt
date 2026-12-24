@@ -7,6 +7,7 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -112,6 +113,60 @@ class MediaImportTest {
                 "cancellation must remove the new partial target",
                 directory.listFiles().orEmpty().isEmpty(),
             )
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun failedAdoptionRemovesTheCopiedFile() = runBlocking {
+        val directory = Files.createTempDirectory("concat-media-import-test").toFile()
+        try {
+            val file = copyToMediaDirectory("content".byteInputStream(), directory, "clip.mp4")
+            try {
+                withFileCleanupOnFailure(file) {
+                    throw IOException("injected adoption failure")
+                }
+                throw AssertionError("adoption should fail")
+            } catch (expected: IOException) {
+                assertEquals("injected adoption failure", expected.message)
+            }
+            assertTrue(directory.listFiles().orEmpty().isEmpty())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun successfulAdoptionKeepsTheCopiedFile() = runBlocking {
+        val directory = Files.createTempDirectory("concat-media-import-test").toFile()
+        try {
+            val file = copyToMediaDirectory("content".byteInputStream(), directory, "clip.mp4")
+            val result = withFileCleanupOnFailure(file) { adopted ->
+                assertEquals("content", adopted.readText())
+                "adopted"
+            }
+            assertEquals("adopted", result)
+            assertTrue(file.exists())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun cancelledAdoptionRemovesTheCopiedFile() = runBlocking {
+        val directory = Files.createTempDirectory("concat-media-import-test").toFile()
+        try {
+            val file = copyToMediaDirectory("content".byteInputStream(), directory, "clip.mp4")
+            try {
+                withFileCleanupOnFailure(file) {
+                    throw kotlinx.coroutines.CancellationException("cancelled")
+                }
+                throw AssertionError("adoption should be cancelled")
+            } catch (expected: kotlinx.coroutines.CancellationException) {
+                assertEquals("cancelled", expected.message)
+            }
+            assertTrue(directory.listFiles().orEmpty().isEmpty())
         } finally {
             directory.deleteRecursively()
         }

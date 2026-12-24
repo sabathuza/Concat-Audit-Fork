@@ -294,3 +294,12 @@ The correct release source was fetched from upstream repository jub0t/Concat at 
 Scope consequence: MCP-WRITE-ROOTS-001, MCP-EMPTY-ROOTS-001, SHADER-LOOP-001, ANDROID-IMPORT-PARTIAL-001, ANDROID-IMPORT-SIZE-001 and the reviewed MCP TCP cleartext transport behavior are present in the upstream v0.2.14 source. The fixes now committed to sabathuza/Concat-Audit-Fork do not change the published upstream release. HUB-HTTP-001 and the newer signed-pack trust chain remain current fork/main-only; the v0.2.14 tree lacks src/crates/concat-host/src/account.rs and packs.rs.
 
 No Android APK binary was independently decompiled or matched against this tag. Source attribution is exact to the upstream tag, not a binary integrity proof.
+
+### v0.2.14 Android manifest/FileProvider positive controls
+
+The exact upstream v0.2.14 tag also confirms the Android positive controls:
+- android-native/app/src/main/AndroidManifest.xml — blob 8c6279c76ebd0d30c26fd400b10f7e0fcaeba757. FileProvider is exported=false and grants URI permissions; the reviewed manifest has no SMS, contacts, location, or camera permissions. It declares RECORD_AUDIO, INTERNET, foreground service/media processing/data sync, notifications, and WRITE_EXTERNAL_STORAGE only through API 28.
+- android-native/app/src/main/res/xml/file_paths.xml — blob 96df817113727e18bf9ba2e25a754e15880d11df. Only cache exports and app-specific log paths are exposed.
+- android-native/app/build.gradle.kts — blob 6dc9611d245d31789929496888195d25f12d286d. Target SDK is 35. The base manifest has no explicit usesCleartextTraffic or networkSecurityConfig; Android's platform default is expected to disallow cleartext for this target, but merged manifest/runtime policy was not tested.
+
+These are source-level positive controls, not a binary APK inspection or runtime URI-grant test.

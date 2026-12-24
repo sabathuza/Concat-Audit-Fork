@@ -1144,7 +1144,7 @@ fn bounded(
             } => {
                 bounded(module, expressions, accept)?;
                 bounded(module, expressions, reject)?;
-                let _ = bool_constant(module, expressions, *condition);
+                let _ = condition;
             }
             naga::Statement::Switch { cases, .. } => {
                 for case in cases {
@@ -1163,11 +1163,11 @@ fn bool_constant(
     expressions: &naga::Arena<naga::Expression>,
     handle: naga::Handle<naga::Expression>,
 ) -> Option<bool> {
-    match expressions[handle] {
-        naga::Expression::Literal(naga::Literal::Bool(value)) => Some(value),
+    match &expressions[handle] {
+        naga::Expression::Literal(naga::Literal::Bool(value)) => Some(*value),
         naga::Expression::Constant(constant) => {
-            match module.global_expressions[module.constants[constant].init] {
-                naga::Expression::Literal(naga::Literal::Bool(value)) => Some(value),
+            match &module.global_expressions[module.constants[*constant].init] {
+                naga::Expression::Literal(naga::Literal::Bool(value)) => Some(*value),
                 _ => None,
             }
         }

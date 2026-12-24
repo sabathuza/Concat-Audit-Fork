@@ -864,6 +864,14 @@ impl Preferences {
         patience: &[Duration],
     ) -> Self {
         let path = dirs.config.join(FILE);
+        if std::fs::symlink_metadata(&dirs.config).is_ok()
+            && !is_real_settings_directory(&dirs.config)
+        {
+            return Self::default().seen_as(true);
+        }
+        if std::fs::symlink_metadata(&path).is_ok() && !is_regular_settings_file(&path) {
+            return Self::default().seen_as(true);
+        }
         let mut waits = patience.iter();
         let mut tries = 1;
         let bytes = loop {
@@ -904,7 +912,9 @@ impl Preferences {
         // setting went back to its default at once. The ones that still
         // read are kept, and the file as it was is set aside rather than
         // overwritten by the next save.
-        let _ = std::fs::copy(&path, path.with_extension("json.unreadable"));
+        if is_regular_settings_file(&path) {
+            let _ = std::fs::copy(&path, path.with_extension("json.unreadable"));
+        }
         let preferences = match serde_json::from_slice(&bytes) {
             Ok(Value::Object(found)) => salvage(found),
             _ => Self::default(),
@@ -951,7 +961,13 @@ impl Preferences {
         let Some(now) = as_map(self) else {
             return false;
         };
+        if ensure_settings_directory(&dirs.config).is_err() {
+            return false;
+        }
         let path = dirs.config.join(FILE);
+        if std::fs::symlink_metadata(&path).is_ok() && !is_regular_settings_file(&path) {
+            return false;
+        }
         // Held to the end: a clone saving at the same moment waits, rather
         // than both laying their changes over the same reading.
         let mut seen = self.disk.seen();
@@ -998,7 +1014,6 @@ impl Preferences {
                 None => return false,
             }
         }
-        let _ = std::fs::create_dir_all(&dirs.config);
         let Ok(encoded) = serde_json::to_vec_pretty(&merged) else {
             return false;
         };
@@ -1014,6 +1029,42 @@ impl Preferences {
             unread: false,
         };
         true
+    }
+}
+
+/// The preferences folder must be an ordinary directory, not a link.
+fn is_real_settings_directory(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else { return false };
+    if !metadata.is_dir() || metadata.file_type().is_symlink() { return false; }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes() & 0x400 != 0 { return false; }
+    }
+    true
+}
+
+/// The settings file must be a regular file, not a link or reparse point.
+fn is_regular_settings_file(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else { return false };
+    if !metadata.is_file() || metadata.file_type().is_symlink() { return false; }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes() & 0x400 != 0 { return false; }
+    }
+    true
+}
+
+fn ensure_settings_directory(path: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(path)?;
+    if is_real_settings_directory(path) {
+        Ok(())
+    } else {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("refusing linked or non-directory settings folder {}", path.display()),
+        ))
     }
 }
 
@@ -1089,7 +1140,20 @@ fn salvage(found: Map<String, Value>) -> Preferences {
 fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {
+            std::fs::remove_file(path)?;
+        }
+        Ok(_) => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("refusing linked or non-file staging path {}", path.display()),
+            ));
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let mut file = options.open(path)?;

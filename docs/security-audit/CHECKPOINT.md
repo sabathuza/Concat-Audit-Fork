@@ -589,3 +589,39 @@ This correction supersedes any implication that current-main `account.rs`/`packs
 7. Continue endpoint-to-source mapping for network traffic and inspect actual VirusTotal dropped text artifacts if the user can provide them.
 
 - No application source or workflow source was changed in this review. No build, unit test, Android device test, or GPU runtime test was run.
+
+
+## Additional review — 2026-12-24 (WIB), WGSL loop termination audit
+
+### Confirmed static-validation defect: loop termination is not proven
+- Source: `src/crates/concat-effects/src/shader.rs`, current fork/main, functions `budget()` (lines 1080 onward), `bounded()` (1111 onward), and `breaks()` (1146 onward).
+- The stated security contract says every community shader loop must have a way out, because a non-terminating shader can hang the GPU/device.
+- The implementation does not prove that contract:
+  1. `bounded()` accepts any loop whenever `break_if.is_some()`, regardless of whether the condition can ever become true. A `break if false` / condition that remains false is accepted.
+  2. Otherwise it accepts the loop when `breaks(body)` returns true. That helper uses existential logic (`any`) through `if` and `switch`: one branch containing a break is enough, even if another reachable branch never breaks.
+  3. `breaks()` treats a `Break` nested inside a `Switch` as a loop exit. A break that exits only the switch does not prove the enclosing loop exits.
+- Therefore a WGSL shader can pass this custom termination check while retaining a path that loops indefinitely. Naga's syntactic/semantic validation does not, by itself, prove runtime termination of arbitrary shader loops.
+- Security impact: a malicious or defective community effect can potentially monopolize/hang GPU execution and destabilize the app or graphics driver. Actual device/driver impact varies; no runtime hang or system-wide crash was reproduced. This is a **confirmed validation logic defect**, with runtime denial-of-service impact plausible but not yet demonstrated.
+- Proposed regression cases (not yet added/run): (a) loop with `break if false`; (b) `if condition { break; }` with a reachable non-breaking else path; (c) loop containing a switch whose case has `break` but whose enclosing loop has no exit; (d) positive controls with an unconditional break on every path or a genuinely bounded induction loop accepted under an explicit safe policy.
+- Recommended remediation: do not attempt to infer general termination from the presence of any break. Prefer a deliberately restrictive shader policy that rejects all loops unless a conservative structural proof can be made, or impose a robust execution budget/timeout at the GPU boundary where supported. A syntactic checker should model loop exits separately from switch exits and require all reachable control-flow paths to terminate; merely changing `||` to `&&` is not sufficient because switch-break and conditional break_if cases remain.
+- Classification: **HIGH-priority hardening/security defect (potential GPU denial of service)**. This is not evidence of native code execution, sandbox escape, or data exfiltration.
+
+### Other source-level checks in this pass
+- `src/crates/concat-host/src/account.rs`: production-facing `Hub::new()` reads `CONCAT_HUB` and accepts both HTTP and HTTPS; authenticated `me()` and sign-out calls attach a Bearer token. `Hub::at()` is also used by local HTTP test fixtures in the same file. A full cross-repository call-site inventory was not established, so do not treat the test-only appearances as proof that production uses arbitrary HTTP; the environment override remains the confirmed conditional transport risk already recorded as `CFG-NET-001`.
+- `src/crates/concat-host/src/net.rs`: the wrapper delegates redirects to ureq's default AgentBuilder behavior and does not explicitly configure redirect policy. The lockfile pins ureq 2.12.1 for this crate, but the exact redirect and Authorization-forwarding semantics were not established from the vendored crate source or a targeted test. `NET-REDIR-001` remains open.
+- `src/crates/concat/src/panes/settings.rs`: the settings model computes `server_local` from loopback status and passes it into SettingsData. The Slint view source consuming that field was not located in this pass; warning/confirmation semantics remain unverified.
+- Android runtime permission/URI-grant call sites were not located by repository code search in this pass. The prior Android manifest and export manager observations remain as previously recorded; no new claim about RECORD_AUDIO prompt timing or persisted picker grants is made.
+
+## Findings register update
+- `SHADER-BOUNDS-001` — **Confirmed**: custom WGSL loop checker accepts loops with only conditional `break_if`, existential branch break, and switch-local break. A reachable non-terminating path can pass validation. Potential GPU denial of service; runtime reproduction and regression tests pending.
+- Existing `SHADER-RESOURCE-001` remains open for broader GPU resource/instruction/device-loss budgets; it is distinct from this confirmed termination-check defect.
+
+## Next queue (updated)
+1. Prioritize a minimal regression-test suite for `SHADER-BOUNDS-001`; inspect Naga IR semantics for switch/loop break targets and design a conservative proof or reject-loop policy.
+2. Run shader unit tests and a targeted GPU timeout/isolation test in a controlled environment before preparing a patch. Do not claim the issue fixed until tests and runtime behavior are verified.
+3. Inspect exact ureq 2.12.1 source / write a local HTTP redirect harness to verify HTTPS downgrade, cross-origin redirect, Authorization handling, and POST behavior.
+4. Locate the Slint UI source consuming `server_local`; confirm the UX and whether a non-loopback bind requires explicit acknowledgement.
+5. Inventory production `Hub::new()` / `Hub::at()` call sites, plus Android runtime permission and picker URI grant lifecycle.
+6. Continue Windows discovery ACL and concurrent-instance checks; no Windows runner/device test was run.
+
+- No source code, tests, or workflow files were changed in this review. No build, unit test, Android device test, or GPU runtime test was run.

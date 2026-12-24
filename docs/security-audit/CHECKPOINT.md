@@ -1097,3 +1097,8 @@ The complete-copy orphan gap is now addressed at the call sites, not by a blind 
 Commits: 8ead619c9e52d91d46248d01fa87584168bc521b (cleanup helper), 5dae74ffacbe363d22675a711096da5ad9949289 (call sites), 245eb9fb3203f15c1bfdb7eeebc6c74f2062b825 (tests). Follow-up cleanup error reporting is in the latest MediaImport helper commit.
 
 The tests have not been run. This is a source-level fix only. It intentionally does not delete complete files after a successful project import, even if later timeline placement fails, because the project media bin already references them.
+### Final regression additions in this pass
+
+- MCP empty-root regression test now also calls the actual writable() boundary with a path outside the current directory and asserts refusal, rather than only asserting the normalized root vector. Commit: d26993bc4af5cf8bfb68436b6e717cd9fa613cf9.
+- Shader constant-exit tests now cover `break if 1 == 2` as well as ordinary `if (1 == 2)` and a named constant comparison. Commit: 1db1604e87c6a9d9d86720bba8fb2c33ebf4e374.
+- These tests are committed but not run. Latest verified docs commit: e5a9b3591c3540176a76a11619472dd85705475e. Latest source/docs fetches were verified against main; the GitHub Actions API still reported no runs/status for the latest main commit.

@@ -326,3 +326,12 @@ PLAYBACK PCM follow-up: commit `ddea75f887c874e5d9d44116ca5209a72d74ef2d` makes 
 
 
 REVERSE follow-up: commit `5405a2f9ad76c8d71a4c361ed6b5f8491529e8be` reserves the mux output before mixing begins and releases it only when the mux writer is ready, avoiding a `String`-to-media-error conversion mismatch in the chained result. Latest `reverse.rs` blob: `12fbf6e3f61df41ed11d99343d7d24c221ffc255`. Not executed.
+
+
+## ACCOUNT-TOKEN-SYMLINK-READ-001 — linked credential file read (fork review)
+
+- **Status:** source-level unsafe read confirmed in the fork before remediation; fork source and regression test committed, not executed. Upstream v0.2.14 provenance is not verified: the attempted upstream `account.rs` path was not present, and no equivalent upstream module was located in this pass.
+- **Cause:** `Store::File::load()` used `std::fs::read_to_string(path)` without checking the final entry type, so a symlink at the configured token path was followed. The save path already used `write_private_bytes_whole()` and had a symlink-write regression test; this finding concerns the read path.
+- **Impact / preconditions:** a local actor able to replace the configured token-file entry could cause Concat to interpret another readable local file's contents as its stored credential; if an authenticated API call follows, those bytes may be sent as the token. Preconditions include local write access to the config location and a subsequent authenticated request. No remote unauthenticated path is established.
+- **Fork remediation:** commit `3e3f9f57111ec4f1650f088e73ef03ae62bd89c1` makes `load()` require a regular non-symlink file and rejects Windows reparse points. Adds Unix test `a_file_store_does_not_load_a_token_through_a_symlink`. Latest `account.rs` blob: `50803fdd403cd5a7ad58d18a15a8435f409dbec1`.
+- **Limitations:** parent config-directory symlinks and concurrent replacement between metadata check and read are not descriptor-confined. Test/build/format/runtime have not been run.

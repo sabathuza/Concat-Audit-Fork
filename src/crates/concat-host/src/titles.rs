@@ -494,7 +494,10 @@ impl Titles {
                 let base =
                     concat_text::render_over(fonts, &style, PREVIEW.0, PREVIEW.1, PREVIEW_GROUND)
                         .map_err(|error| error.to_string())?;
-                crate::projects::write_bytes_whole(&folder.join(format!("{name}-base.png")), &base)?;
+                crate::projects::write_bytes_whole(
+                    &folder.join(format!("{name}-base.png")),
+                    &base,
+                )?;
                 let mut entry = CardIndex {
                     base: format!("{name}-base.png"),
                     word: None,
@@ -526,7 +529,10 @@ impl Titles {
                                 f64::from(rect.height) / tall,
                             ]
                         });
-                    crate::projects::write_bytes_whole(&folder.join(format!("{name}-word.png")), &painted.png)?;
+                    crate::projects::write_bytes_whole(
+                        &folder.join(format!("{name}-word.png")),
+                        &painted.png,
+                    )?;
                     entry.word = Some(format!("{name}-word.png"));
                 }
                 written.push(entry);
@@ -1357,7 +1363,10 @@ fn ensure_cache_directory(path: &Path) -> Result<(), String> {
     if is_real_cache_directory(path) {
         Ok(())
     } else {
-        Err(format!("refusing linked or non-directory cache path {}", path.display()))
+        Err(format!(
+            "refusing linked or non-directory cache path {}",
+            path.display()
+        ))
     }
 }
 

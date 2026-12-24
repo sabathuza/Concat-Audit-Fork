@@ -405,7 +405,7 @@ impl Titles {
         let path = self
             .previews
             .join(format!("{:016x}.png", crate::media::fnv1a(&bytes)));
-        if path.is_file() {
+        if is_regular_cache_file(&path) {
             return Ok(path);
         }
         let png = {
@@ -416,8 +416,8 @@ impl Titles {
             concat_text::render_over(fonts, &style, PREVIEW.0, PREVIEW.1, PREVIEW_GROUND)
                 .map_err(|error| error.to_string())?
         };
-        std::fs::create_dir_all(&self.previews).map_err(|error| error.to_string())?;
-        std::fs::write(&path, png).map_err(|error| error.to_string())?;
+        ensure_cache_directory(&self.previews)?;
+        crate::projects::write_bytes_whole(&path, &png)?;
         Ok(path)
     }
 
@@ -454,8 +454,8 @@ impl Titles {
             .previews
             .join(format!("card-{:016x}", crate::media::fnv1a(&bytes)));
         let index = folder.join("card.json");
-        if let Some(frames) = std::fs::read(&index)
-            .ok()
+        if let Some(frames) = is_regular_cache_file(&index).then(|| std::fs::read(&index).ok()).flatten()
+            .or_else(|| None)
             .and_then(|bytes| serde_json::from_slice::<Vec<CardIndex>>(&bytes).ok())
         {
             let frames: Vec<CardFrame> = frames
@@ -480,7 +480,8 @@ impl Titles {
             };
             grow = grow.min(card_grow(fonts, &spoken_style(title, moment).0)?);
         }
-        std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+        ensure_cache_directory(&self.previews)?;
+        ensure_cache_directory(&folder)?;
         let mut written = Vec::new();
         for (at, title) in titles.iter().enumerate() {
             let tint = card_tint(title, at);
@@ -492,8 +493,7 @@ impl Titles {
                 let base =
                     concat_text::render_over(fonts, &style, PREVIEW.0, PREVIEW.1, PREVIEW_GROUND)
                         .map_err(|error| error.to_string())?;
-                std::fs::write(folder.join(format!("{name}-base.png")), base)
-                    .map_err(|error| error.to_string())?;
+                crate::projects::write_bytes_whole(&folder.join(format!("{name}-base.png")), &base)?;
                 let mut entry = CardIndex {
                     base: format!("{name}-base.png"),
                     word: None,
@@ -525,15 +525,14 @@ impl Titles {
                                 f64::from(rect.height) / tall,
                             ]
                         });
-                    std::fs::write(folder.join(format!("{name}-word.png")), painted.png)
-                        .map_err(|error| error.to_string())?;
+                    crate::projects::write_bytes_whole(&folder.join(format!("{name}-word.png")), &painted.png)?;
                     entry.word = Some(format!("{name}-word.png"));
                 }
                 written.push(entry);
             }
         }
         let json = serde_json::to_vec(&written).map_err(|error| error.to_string())?;
-        std::fs::write(&index, json).map_err(|error| error.to_string())?;
+        crate::projects::write_bytes_whole(&index, &json)?;
         Ok(CaptionCard {
             still,
             frames: written
@@ -889,8 +888,8 @@ impl Titles {
             Painting::Shape(style) => concat_text::render_shape(&shape_style(style), width, height)
                 .map_err(|error| error.to_string())?,
         };
-        std::fs::create_dir_all(&self.dir).map_err(|error| error.to_string())?;
-        std::fs::write(&png, &rendered.png).map_err(|error| error.to_string())?;
+        ensure_cache_directory(&self.dir)?;
+        crate::projects::write_bytes_whole(&png, &rendered.png)?;
         let art = Art {
             block: (rendered.block_width, rendered.block_height),
             offset: (rendered.block_dx, rendered.block_dy),
@@ -903,9 +902,7 @@ impl Titles {
             .iter()
             .map(|w| format!("[{},{},{},{}]", w.x, w.y, w.width, w.height))
             .collect();
-        let _ = std::fs::write(
-            &side,
-            format!(
+        let sidecar = format!(
                 "{{\"w\":{},\"h\":{},\"x\":{},\"y\":{},\"cw\":{},\"ch\":{},\"words\":[{}],\"focus\":{}}}",
                 art.block.0,
                 art.block.1,
@@ -918,8 +915,8 @@ impl Titles {
                     "[{},{},{},{}]",
                     w.x, w.y, w.width, w.height
                 )),
-            ),
-        );
+            );
+        let _ = crate::projects::write_bytes_whole(&side, sidecar.as_bytes());
         self.remember(key, art.clone());
         Ok((png, art))
     }
@@ -1335,9 +1332,49 @@ fn sparse_of(width: u32, height: u32, rgba: &[u8]) -> Option<SparseStill> {
     })
 }
 
+/// Whether a cache directory's final component is a real directory, not a link.
+fn is_real_cache_directory(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes() & 0x400 != 0 {
+            return false;
+        }
+    }
+    true
+}
+
+/// Creates a cache directory, then refuses a symlink or reparse point at its final component.
+fn ensure_cache_directory(path: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    if is_real_cache_directory(path) {
+        Ok(())
+    } else {
+        Err(format!("refusing linked or non-directory cache path {}", path.display()))
+    }
+}
+
+/// A regular cache file, not a symlink or other special entry.
+fn is_regular_cache_file(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    metadata.is_file() && !metadata.file_type().is_symlink()
+}
+
 /// Removes the oldest painted titles until `keep` remain. Sidecars go with
 /// their PNGs. Best effort throughout: a file that will not go is left.
 fn sweep(dir: &Path, keep: usize) {
+    // read_dir follows a directory symlink; never sweep outside the app cache.
+    if !is_real_cache_directory(dir) {
+        return;
+    }
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };

@@ -1178,7 +1178,7 @@ Fork fix: `carry()` now refuses a non-directory, symlink, or Windows reparse-poi
 - Exact upstream v0.2.14 blobs were checked for the template asset destination issue, project lock, opened snapshot copy, and updater filename validation. `carried.rs` and `account.rs` are absent from that tag and findings in those files are current-fork-only.
 - The template asset copier now also skips symlinked source files; the template poster is skipped unless its directory entry is a regular file. This avoids importing arbitrary outside file contents through a template asset/poster symlink.
 - The local execution container has no `rustc`, `cargo`, `rustfmt`, or Gradle executable. A GitHub clone attempt failed because the environment could not resolve github.com.
-- GitHub reports no workflow runs and no combined status checks for the latest main commit `1d1bbb9724cc48acfd4a63ce5cfa4febbef990ea`. PR #3 remains draft and reports mergeable=false; no CI result is available. Do not merge it as a validation signal.
+- GitHub reports no workflow runs and no combined status checks for the latest main commit `6eb53f76d571893ad3afb9da94b3c5bba4f7b7e8`. PR #3 remains draft and reports mergeable=false; no CI result is available. Do not merge it as a validation signal.
 - All source fixes in this batch are committed to main and their files were re-fetched to verify the resulting blobs. They remain **unverified by build/runtime tests**.
 ### Model download partial symlink hardening (2026-12-24)
 

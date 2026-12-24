@@ -1088,11 +1088,11 @@ The exact v0.2.14 base manifest omits allowBackup, fullBackupContent and dataExt
 
 The complete-copy orphan gap is now addressed at the call sites, not by a blind media-directory sweep:
 
-- Replace, cover-picture, import, overlay-import and subtitle-import now perform copy and adoption inside the same IO context.
+- Replace, cover-picture, import, overlay-import and subtitle-import now copy on IO, retain the created-file reference across the cancellable dispatcher handoff, and adopt on the caller's dispatcher. If cancellation discards the completed copy while returning from IO, the outer helper still has the file reference and removes it; action failure/cancellation is cleaned by the adoption wrapper.
 - A newly copied file is deleted if the adoption operation fails or the coroutine is already cancelled before adoption.
 - Successful imports are retained because the project now references the media; successful subtitle imports are deleted after parsing because captions are materialized into the project.
 - Cleanup failures are attached as suppressed IOExceptions rather than silently ignored.
-- JVM tests cover adoption failure, cancellation during adoption, and retention on success, in addition to partial stream/close failure and duplicate names.
+- JVM tests cover adoption failure, cancellation during adoption, and retention on success, in addition to partial stream/close failure and duplicate names. Dispatcher-handoff cleanup is source-reviewed but not directly exercised by a dedicated ViewModel test.
 
 Commits: 8ead619c9e52d91d46248d01fa87584168bc521b (cleanup helper), 5dae74ffacbe363d22675a711096da5ad9949289 (call sites), 245eb9fb3203f15c1bfdb7eeebc6c74f2062b825 (tests). Follow-up cleanup error reporting is in the latest MediaImport helper commit.
 

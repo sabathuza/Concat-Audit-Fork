@@ -1220,3 +1220,16 @@ The streamed partial is opened safely, but completion still hashes the pathname 
 - Reconfirmed current CI workflow declares `push: branches: [main]`, `pull_request`, and `workflow_dispatch`, but prior GitHub Actions queries returned no runs. No test outcome inferred.
 - No Rust, Android Gradle, emulator, GPU, or exploit tests were executed in this environment.
 - Next queue: inspect all model adoption/download temp sinks, audit `download_package()` caller trust and path validation, design a safe file-identity publication boundary, and continue exact upstream v0.2.14 source review independently from fork/main.
+
+
+### AppImage updater staging symlink hardening (2026-12-24 15:44 WIB)
+
+A targeted review of the exact upstream v0.2.14 `updates.rs` found that `replace_appimage()` wrote with `std::fs::copy` to a predictable `APPIMAGE + ".new"` path. A pre-planted symlink at that path could redirect the update write outside the AppImage directory. Upstream blob: `d1cb69c72df29c32c7d7a68eea3b641880bf1633`. Current fork source was patched in commits `a118091de264b4609b79fd6539ec36ed6a27c63c` and `4f465ca5f4ef92a480b94682abd6d45a39949cbb`: unique sibling reservation with `create_new(true)`, handle-based copy, sync, executable mode, and rename publication. A Unix regression test covers the old `.new` symlink and an outside victim. Current `updates.rs` blob: `4e3ffbb06d3ae54f3bbf1a087282746cf007de55`. Finding ID: `UPDATE-APPIMAGE-SYMLINK-001`. Test/build/runtime status: **not run**; source patch only. Threat boundary is local write access to the AppImage directory plus a user-triggered update, not remote unauthenticated.
+
+### Work performed in this continuation
+
+- Re-fetched the fork's `updates.rs` and exact upstream v0.2.14 version; confirmed the vulnerable predictable staging path exists in both.
+- Patched AppImage staging and added a Unix regression test; committed and verified the source blob.
+- Updated the findings register and detailed source review with scope, evidence SHAs, patch commits, and unverified test status.
+- Earlier open items remain: model/updater verify-then-rename TOCTOU hypothesis, shader dynamic-loop termination heuristic, and runtime/CI execution gaps.
+- Next queue: review remaining update install paths (macOS bundle staging and package download folder), inspect caller validation for public `Package` construction, continue exact upstream v0.2.14 file-write sink review, and run CI/tests when a functioning Rust/Android toolchain is available.

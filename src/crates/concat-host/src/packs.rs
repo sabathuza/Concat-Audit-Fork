@@ -530,13 +530,7 @@ fn same(place: &Path, files: &[(String, String)]) -> bool {
 }
 
 fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let mut file = std::fs::File::create(path)?;
-    file.write_all(bytes)?;
-    file.sync_all()
+    crate::projects::write_bytes_whole(path, bytes).map_err(std::io::Error::other)
 }
 
 /// Words of lowercase letters and digits joined by single hyphens.
@@ -739,6 +733,27 @@ mod tests {
     /// A pack's packages land in the folder, the catalogue reads them from
     /// there under the built-ins' author, and a second sync of the same
     /// list fetches nothing and changes nothing.
+    #[cfg(unix)]
+    #[test]
+    fn pack_metadata_write_replaces_a_symlink_without_following_it() {
+        use std::os::unix::fs::symlink;
+
+        let root = tempfile::tempdir().expect("root");
+        let outside = tempfile::tempdir().expect("outside");
+        let victim = outside.path().join("victim.txt");
+        std::fs::write(&victim, b"keep this").expect("victim");
+        symlink(&victim, root.path().join("effects.json")).expect("metadata symlink");
+
+        let kept = Kept::default();
+        kept.write(root.path());
+
+        assert_eq!(std::fs::read(&victim).expect("victim remains"), b"keep this");
+        assert!(std::fs::symlink_metadata(root.path().join("effects.json"))
+            .expect("metadata entry")
+            .file_type()
+            .is_file());
+    }
+
     #[test]
     fn a_pack_is_taken_once_and_its_packages_load() {
         let root = tempfile::tempdir().expect("a folder");

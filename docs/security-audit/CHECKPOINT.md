@@ -1018,3 +1018,14 @@ Reviewed the pinned external action used by the upstream v0.2.14 `.github/workfl
 Finding **CI-CLA-PAGINATION-001**: a contributor whose commits occur only after the first 100 in a PR can be omitted from the CLA check. This is a contributor-policy enforcement gap, not an application runtime vulnerability. It applies to the exact v0.2.14 source tag and current fork/main because the terms workflow file is identical.
 
 Recommended remediation: replace or wrap the action with a paginated commit enumeration, fail closed if `hasNextPage` remains true and all pages have not been processed, and test a PR with more than 100 commits and an unsigned contributor on a later page. No workflow patch was made in this pass.
+
+### CI token-permission comparison: upstream v0.2.14 vs fork/main
+
+A prior register entry was refined after fetching the exact upstream workflow files:
+
+- Upstream v0.2.14 .github/workflows/ci.yml, mobile.yml, and build-app.yml contain no top-level permissions default. The upstream release.yml also has no top-level read-only default, though its publish job explicitly declares permissions: contents: write.
+- Current fork/main ci.yml, mobile.yml, build-app.yml, and release.yml now declare top-level permissions: contents: read; the release publish job separately elevates to contents: write.
+
+This narrows CI-PERMISSIONS-001 to an upstream v0.2.14 hardening gap that has been addressed in current fork/main. Effective token permissions still depend on GitHub settings and job-level declarations; source inspection alone does not prove a token was exploitable. Exact upstream blobs: ci.yml 4641afba034e88fb08ae830e68a191af9d1455cc; mobile.yml 675d25a2a0d4afce854fdec913800bf2b4790859; release.yml 9f637b9a99d5a1e3f0ff0fbb0d97eda29b591446; build-app.yml d642ed096d1355a5c22a2be1ceb0e537ecc98a3e. Current fork blobs: ci.yml b40aa75f92fcaf0108a19bf3dc47624b19610ea3; mobile.yml c9e50136ae7999eea3e2b6f749b67d223395da91; release.yml f399098fa2d73efc3749b2d8ad1815e9e9007f4e; build-app.yml 31cd35c31ef8c16b65111229f74f028de2cfd4b1.
+
+Draft PR #2 was opened to trigger CI, but the connector has not yet reported a workflow run or status check for its head commit. Do not claim the workflows have executed.

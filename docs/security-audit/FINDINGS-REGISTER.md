@@ -92,3 +92,4 @@ CI-PERMISSIONS-001 has a source-level remediation committed on current fork/main
 ### MCP TCP positive-control update (2026-12-24)
 
 The exact upstream v0.2.14 source confirms the listener is disabled by default, defaults to loopback `127.0.0.1:7420`, and the Automation UI displays an exposed-address warning with a one-click loopback reset for non-loopback hosts. This is a user-facing control only; TCP remains unencrypted. A non-loopback bind without a tunnel remains a configuration-dependent cleartext risk.
+| MCP-EMPTY-PATH-ROOT-001 | **Fork source fix committed; tests pending** | Current fork/main; not yet checked in upstream tag | A configured empty PathBuf root could become an empty path prefix; relative non-existent roots were also not normalized to the absolute request path space. restrict_writes_to() now maps empty entries to current directory and resolves relative roots via the existing-ancestor resolver. Tests added, not run. |

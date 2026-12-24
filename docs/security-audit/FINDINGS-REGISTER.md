@@ -163,3 +163,7 @@ Fork commits: `9c51975b7db48a04561aeaa917bdfae7e1f2812c` adds an atomic private-
 ### MEDIA-CACHE-SYMLINK-001 follow-up — poster cache sink included (2026-12-24 17:27 WIB)
 
 A further sink in the same cache root was found during the post-patch grep: `poster_frame()` previously wrote `cache/poster.jpg` after `create_dir_all()` using `std::fs::write`, independently of `artwork_file()`. Commit `d042ca9d9474fe4bc7d7486fdeae16cba4d1ffc3` now obtains the poster destination through `artwork_file(project, "poster.jpg")` and publishes bytes through `projects::write_bytes_whole()`. Current `media.rs` blob: `0cba8fe8f1f568278bb283c576d6518c4d305c19`. Re-fetched source confirms the poster path uses the guard and safe writer. Push workflow query returned zero runs; tests/build remain unexecuted. The prior Unix regression test covers the shared artwork-root validation helper, but there is no isolated poster-frame symlink test yet.
+
+### MEDIA-CACHE-SYMLINK-001 regression coverage extension (2026-12-24 17:29 WIB)
+
+Commit `80175029772452531ae6de4f2f4ed802659218df` extends `artwork_cache_refuses_a_symlinked_cache_directory` to assert `poster_frame()` also refuses the planted cache symlink before attempting poster extraction. Current `media.rs` blob: `dc13383d8fb26692e66e59eac9cd0509e75034e5`. Re-fetched source confirms the assertion and guarded poster destination; push workflow query returned zero runs. This remains source-level test coverage only; it has not been executed.

@@ -1068,3 +1068,6 @@ The media-import helper now checks the calling coroutine's cancellation state be
 - GitHub connector checks for PR head commit b026c0262c74c1b5179265b565817a06a089d899 returned no workflow runs and no combined status checks. PR #1 also has no reported workflow runs/status checks. This does not prove workflows are disabled; it only means no run evidence was available from the queried endpoints at this time.
 - A local clone attempt was blocked because the execution environment could not resolve github.com. No local Cargo, Gradle, Kotlin, Android emulator or GPU test execution was possible in this pass.
 - SHADER-LOOP-001 remains open: the fork now rejects constant-false and switch-local exits, but runtime-dependent conditional break and break_if expressions are still accepted without a static termination proof. Naga IR semantics confirm that a Break exits the innermost Loop or Switch, and break_if is evaluated after the continuing block; see the Naga IR reference cited in the audit discussion.
+### CI handoff branch sync
+
+This branch is synchronized to main at 9854408740125505f33e67e82a59b3e118058c2e; this additional commit only preserves the PR's CI-validation note. No application source is changed by this branch commit.

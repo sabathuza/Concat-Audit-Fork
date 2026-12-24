@@ -1475,3 +1475,6 @@ ENHANCE follow-up: `b3ab0a6ceaba6d78142371268e6024ba37212b00` releases the reser
 - **Completed:** project cache chain checks; regular-file checks; exclusive or unique partial reservations; symlink regression tests defined.
 - **Not completed:** Rust tests/build/clippy/fmt/runtime; Android/Windows runtime validation; writer-reopen TOCTOU elimination.
 - **Next queue:** continue audit of stabilization motion cache and other remaining project-derived caches; reconcile patches and test availability.
+
+
+PLAYBACK follow-up: `ddea75f887c874e5d9d44116ca5209a72d74ef2d` uses typed I/O errors for unique temporary reservation and `ErrorKind::AlreadyExists` collision handling; latest `playback.rs` blob `1c1cabf8bc95396fb6b444bfa85f3d509d794908`. Not executed.

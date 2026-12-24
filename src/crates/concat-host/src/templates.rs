@@ -405,9 +405,10 @@ fn copy_assets(from: &Path, to: &Path) -> Result<(), String> {
     // Refuse a pre-existing symlink instead of copying through it.
     std::fs::create_dir(to)
         .map_err(|error| format!("could not create {}: {error}", to.display()))?;
-    for entry in entries.filter_map(|entry| entry.ok()) {
-        let source = entry.path();
-        if source.is_file() {
+    for entry in entries {
+        let entry = entry.map_err(|error| format!("could not list {}: {error}", from.display()))?;
+        if entry.file_type().map_err(|error| format!("could not inspect {}: {error}", entry.path().display()))?.is_file() {
+            let source = entry.path();
             let destination = to.join(entry.file_name());
             let mut input = std::fs::File::open(&source)
                 .map_err(|error| format!("could not read {}: {error}", source.display()))?;

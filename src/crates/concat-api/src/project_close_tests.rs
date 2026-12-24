@@ -230,3 +230,57 @@ fn save_and_close_save_outside_write_roots_are_refused() {
     assert_eq!(api.open.holder(&path), Some(Holder::Api), "failed close keeps claim");
     assert_eq!(tracks_open(&mut api, &path), before + 1);
 }
+
+#[test]
+fn restricted_api_can_create_open_save_and_close_inside_its_root() {
+    let (mut api, scratch) = scratch_api();
+    let allowed = scratch.path().join("allowed");
+    std::fs::create_dir(&allowed).expect("allowed root");
+    api.restrict_writes_to(vec![allowed.clone()]);
+
+    let path = match answered(api.dispatch(Request::ProjectCreate {
+        location: allowed.to_string_lossy().into_owned(),
+        name: "Inside".to_owned(),
+        video: None,
+    })) {
+        Reply::View(view) => view.path,
+        _ => panic!("project create returns a view"),
+    };
+    add_track(&mut api, &path);
+    answered(api.dispatch(Request::ProjectSave {
+        path: path.clone(),
+        name: None,
+    }));
+    answered(api.dispatch(Request::ProjectClose {
+        path: path.clone(),
+        save: true,
+    }));
+    assert_eq!(api.open.holder(&path), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlink_inside_the_root_cannot_open_a_project_outside_it() {
+    use std::os::unix::fs::symlink;
+
+    let (mut api, scratch) = scratch_api();
+    let outside = new_project(&mut api, &scratch, "SymlinkTarget");
+    answered(api.dispatch(Request::ProjectClose {
+        path: outside.clone(),
+        save: true,
+    }));
+
+    let allowed = scratch.path().join("allowed");
+    std::fs::create_dir(&allowed).expect("allowed root");
+    let alias = allowed.join("alias");
+    symlink(&outside, &alias).expect("symlink alias");
+    api.restrict_writes_to(vec![allowed]);
+
+    assert!(
+        refused(api.dispatch(Request::ProjectOpen {
+            path: alias.to_string_lossy().into_owned(),
+        })),
+        "canonical target is outside the allowed root"
+    );
+    assert_eq!(api.open.holder(&outside), None);
+}

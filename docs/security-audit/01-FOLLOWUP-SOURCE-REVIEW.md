@@ -336,3 +336,14 @@ Current fork/main changes:
 - terms.yml already uses top-level `permissions: {}` and separate job-level scopes (actions/contents/pull-requests/statuses for confirmation; pull-requests read for signoff).
 
 The GitHub API reports all seven workflows as active, but `/actions/runs?per_page=10` returned `total_count: 0` at inspection time. There are no workflow logs or test results to inspect. CI-PERMISSIONS-001 is therefore a hardening change committed but not runtime-verified.
+
+## 22. MCP TCP exposure warning traced to the UI (current fork/main and v0.2.14 source check pending)
+
+The previously open UI-warning trace is now resolved for current fork/main:
+
+- `ServerPrefs::default()` has `enabled = false` and listens on `127.0.0.1:7420`.
+- The Automation settings UI derives `server_local` from `is_loopback(server_host)`.
+- `settings.slint` renders a danger-styled `exposedAddressWarning` whenever the host is not loopback, with a one-click `thisComputerOnly` action that sets `127.0.0.1`.
+- `concat-server::is_exposed()` independently classifies non-loopback addresses; the UI's warning uses its own host helper rather than calling this server helper directly.
+
+This is a positive control: the TCP listener is opt-in and loopback by default, with a visible warning for LAN/public binds. The plaintext transport risk remains if a user deliberately exposes it without an encrypted tunnel; the warning does not encrypt traffic or force a secure tunnel. Exact UI attribution to upstream v0.2.14 is not claimed in this addendum.

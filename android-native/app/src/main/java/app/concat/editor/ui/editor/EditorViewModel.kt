@@ -45,6 +45,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import org.json.JSONObject
 
 data class EditorUi(
@@ -736,7 +738,8 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
         }
     }
 
-    private fun copyIn(uri: Uri): File {
+    private suspend fun copyIn(uri: Uri): File {
+        val coroutineContext = currentCoroutineContext()
         val resolver = getApplication<Application>().contentResolver
         var name = "picked-${System.currentTimeMillis()}"
         resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
@@ -744,7 +747,7 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
         }
         // Each pick its own file: two picks of one name are two files.
         val input = resolver.openInputStream(uri) ?: throw IOException("The provider would not open $uri")
-        return copyToMediaDirectory(input, app.mediaDir, name)
+        return copyToMediaDirectory(input, app.mediaDir, name) { coroutineContext.ensureActive() }
     }
 
     // -- export --

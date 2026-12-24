@@ -789,6 +789,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_hard_linked_partial_download_is_refused_without_touching_its_target() {
+        use std::os::unix::fs::MetadataExt;
+
         let folder = tempfile::tempdir().expect("download folder");
         let outside = tempfile::tempdir().expect("outside folder");
         let victim = outside.path().join("important.bin");

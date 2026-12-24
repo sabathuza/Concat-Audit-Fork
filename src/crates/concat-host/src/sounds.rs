@@ -590,6 +590,29 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn saving_the_sound_index_does_not_follow_a_partial_symlink() {
+        use std::os::unix::fs::symlink;
+        let base = scratch("partial-link");
+        let outside = base.join("outside");
+        std::fs::create_dir(&outside).expect("outside");
+        let victim = outside.join("victim");
+        std::fs::write(&victim, b"keep").expect("victim");
+        let mut library = Library::at(base.clone());
+        let partial = base.join("library.json.partial");
+        symlink(&victim, &partial).expect("partial symlink");
+        library.sounds.push(Sound {
+            id: "x".into(), name: "x".into(), file: "x.wav".into(),
+            duration: 1.0, category: String::new(), bars: vec![], added: 1,
+        });
+        library.save().expect("atomic index replacement");
+        assert_eq!(std::fs::read(&victim).expect("victim remains"), b"keep");
+        assert!(partial.symlink_metadata().expect("partial link").file_type().is_symlink());
+        assert!(is_regular_file(&base.join("library.json")));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn free_name_treats_dangling_symlinks_as_occupied() {
         use std::os::unix::fs::symlink;
         let dir = scratch("dangling-name");

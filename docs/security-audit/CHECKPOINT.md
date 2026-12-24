@@ -155,3 +155,10 @@ This correction supersedes any implication that current-main `account.rs`/`packs
 
 ### Release-tree provenance note
 - The recursive Git tree for upstream tag `v0.2.14` was queried directly. It contains the listed concat-host source modules but no `account.rs` or `packs.rs`. This is stronger evidence than a contents-endpoint 404 and supersedes any prior implication that those two modules were audited as part of v0.2.14.
+
+
+### Workflow permissions review
+- Recursive tree search for `audit`, `osv`, `codeql`, `trivy`, `grype`, `cargo-deny`, SBOM, and provenance/attestation files found only `.github/dependabot.yml` and `SECURITY.md` among matching paths. This is a filename-level search, not proof that no equivalent scanner exists in scripts or external services.
+- `.github/workflows/ci.yml` has push, pull_request, workflow_dispatch, and workflow_call triggers and does not declare an explicit top-level `permissions:` block in the reviewed opening section. Repository/org Actions defaults determine the actual token scope; this pass did not inspect those settings. Recommended hardening is an explicit least-privilege `permissions: contents: read` (and only add other scopes to the specific jobs that need them).
+- `.github/workflows/release.yml` gates release creation on tag syntax/version match, CI on the exact tag, build jobs, and mobile jobs. Its publishing job explicitly scopes `contents: write`, creates a draft release, and requires human publication. Actions are pinned to full commit SHAs in the inspected workflow.
+- The release workflow comments state that bundles are launched/smoke-tested before upload; actual successful run logs for the exact v0.2.14 release were not checked in this pass. Treat that as workflow design, not proof of that run's success.

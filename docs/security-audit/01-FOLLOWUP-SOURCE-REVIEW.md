@@ -365,3 +365,14 @@ A further edge in the enforcement patch was addressed. Api::restrict_writes_to()
 The fork now maps empty root entries to ".", resolves relative roots against current_dir(), then uses the existing-ancestor resolver to canonicalize even not-yet-created descendants. Tests cover empty-root normalization and relative non-existent roots. Commits: dd7f268ca8434026db761a3cef01732011c1d95b and cee75422590f3cbf0b772ce4ea4aabe8a35b5d2c.
 
 Tests remain unrun. This is fork/main-only; upstream v0.2.14 still has the original implementation.
+
+## 18. CI permissions: corrected prior false positive (current fork/main)
+
+A fresh complete review of all seven `.github/workflows/*.yml` files corrected the earlier CI-PERMISSIONS-001 statement:
+
+- Six workflows default to `contents: read`; terms.yml defaults to `permissions: {}`.
+- Write scopes are job-local for publishing and terms-confirmation jobs.
+- The `pull_request_target` terms workflow does not check out or execute pull-request code. Its external action is pinned to a full commit SHA.
+- Android signing secrets are present only in the dedicated signing step, gated by `inputs.sign && matrix.ship`.
+
+CI-PERMISSIONS-001 is closed as **not substantiated** for current fork/main. Residual work is to audit the exact pinned contributor-assistant action and validate effective permissions via actual workflow runs. The Actions API returned zero workflow runs for main during this pass; no successful CI execution is claimed.

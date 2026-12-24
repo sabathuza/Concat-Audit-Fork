@@ -28,7 +28,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use concat_core::Halt;
 
@@ -580,27 +580,80 @@ fn swap_bundle(mount: &Path, bundle: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Writes the new AppImage over the file this one was started from, which
-/// the environment names; the launcher entries that point at it keep
-/// working.
+/// Writes the new AppImage beside the file this one was started from,
+/// then renames it into place. A unique create-new file means a planted
+/// predictable `.new` symlink is never followed.
 fn replace_appimage(package: &Path) -> Result<Installed, String> {
     let target = std::env::var_os("APPIMAGE")
         .map(PathBuf::from)
         .ok_or_else(|| "this is not running as an AppImage".to_owned())?;
-    let mut staged = target.clone().into_os_string();
-    staged.push(".new");
-    let staged = PathBuf::from(staged);
-    std::fs::copy(package, &staged)
-        .map_err(|error| format!("could not write {}: {error}", staged.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755))
-            .map_err(|error| format!("could not mark {} executable: {error}", staged.display()))?;
-    }
-    std::fs::rename(&staged, &target)
-        .map_err(|error| format!("could not replace {}: {error}", target.display()))?;
+    replace_appimage_at(package, &target)?;
     Ok(Installed::Replaced)
+}
+
+/// Stages and replaces an AppImage at `target`, using an exclusively
+/// created sibling and the open handle rather than a pathname copy.
+fn replace_appimage_at(package: &Path, target: &Path) -> Result<(), String> {
+    use std::io;
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let parent = target.parent().ok_or_else(|| {
+        format!("could not write {}: it names no parent folder", target.display())
+    })?;
+    let name = target.file_name().ok_or_else(|| {
+        format!("could not write {}: it names no file", target.display())
+    })?;
+    let mut source = std::fs::File::open(package)
+        .map_err(|error| format!("could not read {}: {error}", package.display()))?;
+
+    let (staged, mut output) = {
+        let mut reserved = None;
+        for _ in 0..128 {
+            let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+            let mut temporary_name = name.to_os_string();
+            temporary_name.push(format!(".concat-update-{}-{sequence}.tmp", std::process::id()));
+            let path = parent.join(temporary_name);
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
+                Ok(file) => {
+                    reserved = Some((path, file));
+                    break;
+                }
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => {
+                    return Err(format!("could not create {}: {error}", path.display()));
+                }
+            }
+        }
+        reserved.ok_or_else(|| {
+            format!("could not reserve a temporary beside {}", target.display())
+        })?
+    };
+
+    let result = (|| {
+        io::copy(&mut source, &mut output)
+            .map_err(|error| format!("could not copy {}: {error}", package.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            output
+                .set_permissions(std::fs::Permissions::from_mode(0o755))
+                .map_err(|error| format!("could not mark {} executable: {error}", staged.display()))?;
+        }
+        output
+            .sync_all()
+            .map_err(|error| format!("could not flush {}: {error}", staged.display()))?;
+        drop(output);
+        std::fs::rename(&staged, target)
+            .map_err(|error| format!("could not replace {}: {error}", target.display()))
+    })();
+    if result.is_err() {
+        drop(output);
+        let _ = std::fs::remove_file(&staged);
+    }
+    result
 }
 
 /// Starts the build now in place a moment from now, so the caller can quit
@@ -920,6 +973,29 @@ mod tests {
             manifest_url("v0.2.6"),
             "https://github.com/jub0t/Concat/releases/download/v0.2.6/manifest.json"
         );
+    }
+
+    
+    #[cfg(unix)]
+    #[test]
+    fn replacing_an_appimage_does_not_follow_the_predictable_new_symlink() {
+        use std::os::unix::fs::symlink;
+
+        let folder = tempfile::tempdir().expect("folder");
+        let package = folder.path().join("download.AppImage");
+        let target = folder.path().join("Concat.AppImage");
+        let victim = folder.path().join("outside.txt");
+        let planted = folder.path().join("Concat.AppImage.new");
+        std::fs::write(&package, b"new verified appimage").expect("package");
+        std::fs::write(&target, b"old appimage").expect("target");
+        std::fs::write(&victim, b"keep these bytes").expect("victim");
+        symlink(&victim, &planted).expect("plant old predictable staging symlink");
+
+        replace_appimage_at(&package, &target).expect("replace safely");
+
+        assert_eq!(std::fs::read(&target).expect("new target"), b"new verified appimage");
+        assert_eq!(std::fs::read(&victim).expect("victim unchanged"), b"keep these bytes");
+        assert!(std::fs::symlink_metadata(&planted).expect("planted link remains").file_type().is_symlink());
     }
 
     #[test]

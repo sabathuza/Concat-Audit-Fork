@@ -965,3 +965,7 @@ GitHub workflow metadata reports all seven workflows as active. However, the Act
 ### Android import test strengthening
 
 The injected stream-failure test now seeds an existing `keep.bin` file and asserts that failure removes only the newly created partial import while preserving the pre-existing media. Commit: 077a4111fbc85fd6684a4df7353cd9476215d984. Test remains unexecuted.
+
+### MCP TCP UI warning trace completed
+
+Current fork/main source confirms the server is disabled by default and uses loopback `127.0.0.1:7420`. The Automation settings page computes whether the selected host is loopback and displays a danger-styled exposed-address warning plus a one-click action to revert to `127.0.0.1` for any non-loopback host. This resolves the prior pending UI-warning trace for current fork/main. The transport remains cleartext; the warning is a user-facing guard, not encryption. Exact release-tag UI behavior has not been separately checked.

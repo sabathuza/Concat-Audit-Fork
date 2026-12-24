@@ -1810,3 +1810,30 @@ REVERSE follow-up: `5405a2f9ad76c8d71a4c361ed6b5f8491529e8be` reserves mux outpu
 
 ### Scope note
 This follow-up inspects the current fork's checked-out `main` source. It is not by itself proof that every behavior is identical in the official v0.2.14 APK; retain the release-tag/source distinction documented above.
+
+
+## Follow-up — Android config boundary, FFmpeg and SVG parser review (2026-12-24 WIB)
+
+### Engine config / recents provenance
+- `NativeEngineBridge.kt` blob `eeb98f4bbb2697d2de50a88670b8a8a32dd083f4` initializes the native engine with `home = File(context.filesDir, "app.concat.editor")`, passing that path as both engine home/config locations.
+- `ConcatApplication.kt` blob `9d6c2fdc47ec40041d6054243407a29fdf63bad9` places new Android projects under `getExternalFilesDir(null)/Concat` (private-files fallback), while imported media is copied into `filesDir/media`.
+- This narrows the earlier `ANDROID-PROJECT-DELETE-001` threat model: ordinary third-party Android apps should not be able to edit the private config directory directly. Local privileged access, app data manipulation, or a restore/tampering scenario would be needed. No such scenario was reproduced. Keep as defense-in-depth, not a remote vulnerability.
+- Manifest still omits explicit `android:allowBackup`, `fullBackupContent`, and `dataExtractionRules`; target SDK is 35. Android's effective merged manifest and actual backup behavior were not inspected. Because user media is stored in `filesDir/media` and project folders are app-specific external storage, verify whether the intended backup/restore policy includes them. Treat as privacy/retention policy review, not confirmed disclosure.
+
+### FFmpeg import / protocol candidate
+- `concat-media/src/probe.rs` blob `07725809d8f56e044b1bbb9c452d1111393d8d43` calls `ffmpeg::format::input(&drawn)` directly; no per-input protocol whitelist, interrupt callback, or explicit probe timeout is visible in this wrapper.
+- `concat-media/Cargo.toml` blob `e5586ef486798dcdf810749a9193f33d998635d4` enables FFmpeg codec/filter/format bindings.
+- Android FFmpeg build script `src/scripts/ffmpeg-mobile.sh` was reviewed. It configures static FFmpeg and does not pass an explicit `--disable-network` or protocol allowlist flag. This alone does not prove a reachable network request: the exact compiled protocols and demuxer behavior were not tested.
+- Potential next test: create a benign local playlist/container that references a controlled HTTP endpoint, make it available through the Android import picker under a supported MIME type/extension, and observe whether import/probe causes an outbound request. Also test redirects, localhost/private-network targets only in a controlled lab. Do not report SSRF unless reproduced and the user-mediated path/impact are established.
+- Current classification: `ANDROID-MEDIA-FFMPEG-NET-001` **UNVERIFIED SECURITY TEST CANDIDATE**, not a confirmed finding. No network request, SSRF, local-network access, or hang was reproduced.
+
+### SVG parser / resource bounds
+- `concat-media/src/svg.rs` blob `b128fce00080b226db8928f4f1cfd00701da5e98` reads the entire SVG with `std::fs::read` before parsing; no explicit source-byte cap is present.
+- Rendering scales the longest side to 3840 pixels and asks `tiny_skia::Pixmap::new` to allocate the resulting raster. Allocation failure returns an error, but there is no explicit source-size, complexity, CPU-time, or aggregate-memory budget in this wrapper.
+- `usvg::Options.resources_dir` is set to the SVG's parent directory to support relative placed images. This is intended functionality; traversal/absolute-path behavior and whether external resource references can access files outside that directory were not verified. Do not claim arbitrary file read or external network loading.
+- Android's reviewed Photo Picker path may not expose SVG as a selectable visual asset; the cross-platform media crate remains in scope, but Android reachability through current UI is unproven.
+- Current classification: `MEDIA-SVG-RESOURCE-001` **RESOURCE-EXHAUSTION HARDENING CANDIDATE**. No malformed SVG crash, excessive allocation, external file read, or network fetch was reproduced.
+
+### Tests / build / status
+- Source review only. No FFmpeg build, protocol test, malicious media import, SVG stress test, backup/restore test, Android build, or device/emulator test was run.
+- No source patch was made. Findings above remain candidates/hardening observations unless explicitly classified otherwise.

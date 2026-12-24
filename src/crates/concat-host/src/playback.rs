@@ -367,7 +367,7 @@ struct Pcm {
 
 impl Pcm {
     fn open(path: &Path) -> Result<Pcm, String> {
-        if !is_regular_pcm_file(path) {
+        if !path.parent().is_some_and(is_safe_audio_directory) || !is_regular_pcm_file(path) {
             return Err(format!("refusing linked or non-regular PCM cache {}", path.display()));
         }
         let file = std::fs::File::open(path)
@@ -1257,14 +1257,14 @@ fn create_pcm_temporary(directory: &Path, key: &str) -> Result<(PathBuf, std::fs
             std::process::id(),
             sequence
         ));
-        match reserve_pcm_temporary(&path) {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
             Ok(file) => return Ok((path, file)),
-            Err(error) if std::fs::symlink_metadata(&path)
-                .is_ok_and(|metadata| metadata.file_type().is_symlink()) => {
-                return Err(error);
-            }
-            Err(error) if error.contains("already exists") => continue,
-            Err(error) => return Err(error),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(format!("could not create {} exclusively: {error}", path.display())),
         }
     }
     Err(format!("could not reserve a unique PCM temporary for {key}"))

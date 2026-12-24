@@ -110,12 +110,22 @@ pub fn save(
     project_path: &str,
     name: &str,
 ) -> Result<TemplateInfo, String> {
-    let root = templates_dir(config).join(projects::folder_name(name));
-    if root.join(MANIFEST).exists() {
-        return Err(format!("a template named {name:?} already exists"));
-    }
+    let library = templates_dir(config);
+    std::fs::create_dir_all(&library)
+        .map_err(|error| format!("could not create {}: {error}", library.display()))?;
+    let root = library.join(projects::folder_name(name));
+    // Reserve the bundle root atomically. Checking only template.json with
+    // Path::exists() misses dangling symlinks and permits a pre-existing
+    // directory symlink to redirect every later write outside the library.
+    std::fs::create_dir(&root).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            format!("a template named {name:?} already exists")
+        } else {
+            format!("could not create {}: {error}", root.display())
+        }
+    })?;
     let assets = root.join(ASSETS);
-    std::fs::create_dir_all(&assets)
+    std::fs::create_dir(&assets)
         .map_err(|error| format!("could not create {}: {error}", assets.display()))?;
 
     // Placeholder media loses its path - it was the creator's own footage,
@@ -162,7 +172,7 @@ pub fn save(
 
     // Best effort: a template without a poster is still a template.
     if let Ok(bytes) = media::poster_frame(project_path) {
-        let _ = std::fs::write(root.join(POSTER), bytes);
+        let _ = projects::write_bytes_whole(&root.join(POSTER), &bytes);
     }
 
     read_info(&root)
@@ -171,8 +181,7 @@ pub fn save(
 fn write_manifest(root: &Path, manifest: &Manifest) -> Result<(), String> {
     let encoded = serde_json::to_vec_pretty(manifest)
         .map_err(|error| format!("could not encode the template: {error}"))?;
-    std::fs::write(root.join(MANIFEST), encoded)
-        .map_err(|error| format!("could not write the template: {error}"))
+    projects::write_bytes_whole(&root.join(MANIFEST), &encoded)
 }
 
 /// Copies one source file into `assets/` and returns its bundle-relative
@@ -192,7 +201,7 @@ fn bundle_file(assets: &Path, id: &str, source: &str) -> Result<String, String> 
         .unwrap_or_else(|| "file".to_owned());
     let name = format!("{}-{base}", projects::folder_name(id));
     let destination = assets.join(&name);
-    std::fs::copy(source, &destination)
+    projects::copy_whole(Path::new(source), &destination)
         .map_err(|error| format!("could not bundle {source}: {error}"))?;
     Ok(format!("{ASSETS}/{name}"))
 }
@@ -523,6 +532,48 @@ mod tests {
         assert_eq!(slots[0].media_id, a.to_string());
         assert_eq!(slots[0].seconds, 4.0);
         assert_eq!(slots[1].media_id, b.to_string());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saving_a_template_refuses_a_preexisting_bundle_root_symlink() {
+        use std::os::unix::fs::symlink;
+
+        let scratch = tempfile::tempdir().expect("scratch");
+        let config = scratch.path().join("config");
+        let library = templates_dir(&config);
+        let outside = scratch.path().join("outside");
+        std::fs::create_dir_all(&library).expect("library");
+        std::fs::create_dir_all(&outside).expect("outside");
+        let victim = outside.join("template.json");
+        std::fs::write(&victim, b"outside content").expect("victim");
+        symlink(&outside, library.join("Redirect")).expect("bundle-root symlink");
+        let (doc, _, _) = template_document();
+
+        assert!(save(&config, &doc.0, &hd(), "", "Redirect").is_err());
+        assert_eq!(std::fs::read(&victim).expect("victim remains"), b"outside content");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saving_a_template_refuses_a_dangling_manifest_symlink_in_existing_root() {
+        use std::os::unix::fs::symlink;
+
+        let scratch = tempfile::tempdir().expect("scratch");
+        let config = scratch.path().join("config");
+        let library = templates_dir(&config);
+        let root = library.join("Dangling");
+        let outside = scratch.path().join("outside.json");
+        std::fs::create_dir_all(&root).expect("bundle root");
+        symlink(&outside, root.join(MANIFEST)).expect("dangling manifest symlink");
+        let (doc, _, _) = template_document();
+
+        assert!(save(&config, &doc.0, &hd(), "", "Dangling").is_err());
+        assert!(!outside.exists(), "the dangling link target is not created");
+        assert!(std::fs::symlink_metadata(root.join(MANIFEST))
+            .expect("link remains")
+            .file_type()
+            .is_symlink());
     }
 
     #[cfg(unix)]

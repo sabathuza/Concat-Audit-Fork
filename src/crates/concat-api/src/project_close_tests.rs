@@ -116,6 +116,32 @@ fn opening_through_an_in_root_symlink_adopts_the_canonical_project_path() {
     assert_eq!(api.open.holder(&canonical_text), Some(Holder::Api));
 }
 
+#[cfg(unix)]
+#[test]
+fn creating_through_an_in_root_symlink_uses_the_canonical_location() {
+    use std::os::unix::fs::symlink;
+
+    let (mut api, scratch) = scratch_api();
+    let allowed = scratch.path().join("allowed");
+    let real = allowed.join("real");
+    std::fs::create_dir_all(&real).expect("real location");
+    let alias = scratch.path().join("location-alias");
+    symlink(&real, &alias).expect("location alias");
+    api.restrict_writes_to(vec![allowed]);
+
+    answered(api.dispatch(Request::ProjectCreate {
+        location: alias.to_string_lossy().into_owned(),
+        name: "Made".to_owned(),
+        video: None,
+    }));
+
+    let canonical = real.join("Made").canonicalize().expect("canonical project");
+    let canonical_text = canonical.to_string_lossy().into_owned();
+    let session = api.sessions.get(&key_of(&canonical_text)).expect("session");
+    assert_eq!(session.path(), canonical_text.as_str());
+    assert_eq!(api.open.holder(&canonical_text), Some(Holder::Api));
+}
+
 #[test]
 fn a_save_the_disk_refuses_keeps_the_edit_and_a_later_save_lands() {
     let (mut api, scratch) = scratch_api();

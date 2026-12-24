@@ -1343,3 +1343,11 @@ Commit `80175029772452531ae6de4f2f4ed802659218df` extends `artwork_cache_refuses
 - **Validation:** source and test definitions re-fetched; push workflow queries returned zero runs for patch/test commits checked. No Rust test, format, build or runtime reproduction executed.
 - **Limitations / next:** final-component path validation only; parent data-directory symlink and concurrent replacement remain open. Continue with the user's audio library (`sounds.rs`), downloaded sound cache, and other library write/delete roots.
 - **Status:** audit in progress `K:M-N-O-Q-Z`; checkpoint time 2026-12-24 17:42 WIB.
+
+### User audio library symlink audit batch (2026-12-24 17:51 WIB)
+
+- **New confirmed upstream + fork finding:** `SOUND-LIBRARY-SYMLINK-001`. Upstream v0.2.14 exact blob `5758fd7fb2e8c0ed25800a5c068efee1bfa6aba4` matches the fork's pre-patch file. The audio library root was followed if symlinked; imports could write outside it. `free_name()` used `.exists()` and missed dangling symlinks before `std::fs::copy()`. Index persistence wrote a predictable `library.json.partial` with `std::fs::write()`, following a planted symlink and overwriting its target. Local app-data write access and normal import/index operation required; not remote unauthenticated.
+- **Fork patch:** `5147a7586707736bf01b2e64275dc0544b61c46d` validates audio root and regular file entries, uses the shared exclusive-temp helper for index writes and `create_new()` for imports. Tests `af39874bddfe110420506e1670819e19d2cb0235` and `6442930492256fbb80be79a234954686a58bc9bc` cover root symlink, dangling destination symlink and planted index-partial symlink; `8c31681f60042804d09ab0afc6909d83ba58c12f` adds the needed write trait import. Current `sounds.rs` blob `91dee31e6d70c04d8eccf683254fd06520ffd687`.
+- **Validation:** source/test definitions re-fetched; push workflow queries returned zero runs for commits checked. No Rust tests, build, format or runtime reproduction executed.
+- **Next:** audit downloaded Concat sound cache `<data>/sounds`, especially manifest cache, verified download cache hits, partial paths and root symlink handling. Then inspect remaining user-library roots and exports.
+- **Status:** audit in progress `K:M-N-O-Q-Z`; checkpoint time 2026-12-24 17:51 WIB.

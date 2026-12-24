@@ -335,3 +335,13 @@ REVERSE follow-up: commit `5405a2f9ad76c8d71a4c361ed6b5f8491529e8be` reserves th
 - **Impact / preconditions:** a local actor able to replace the configured token-file entry could cause Concat to interpret another readable local file's contents as its stored credential; if an authenticated API call follows, those bytes may be sent as the token. Preconditions include local write access to the config location and a subsequent authenticated request. No remote unauthenticated path is established.
 - **Fork remediation:** commit `3e3f9f57111ec4f1650f088e73ef03ae62bd89c1` makes `load()` require a regular non-symlink file and rejects Windows reparse points. Adds Unix test `a_file_store_does_not_load_a_token_through_a_symlink`. Latest `account.rs` blob: `50803fdd403cd5a7ad58d18a15a8435f409dbec1`.
 - **Limitations:** parent config-directory symlinks and concurrent replacement between metadata check and read are not descriptor-confined. Test/build/format/runtime have not been run.
+
+
+## PREFERENCES-STAGING-SYMLINK-001 — settings staging arbitrary-file overwrite
+
+- **Status:** confirmed source-level finding in upstream v0.2.14 and fork before remediation; fork source and regression tests committed, not executed.
+- **Evidence:** upstream `jub0t/Concat@v0.2.14`, `src/crates/concat/src/prefs.rs`, blob `0f534b2ac13d28a53838d5e855b86c262325c808`; fork pre-patch blob `2656e05ac2ac885431d8a2b41f1de7d31c7fb816`.
+- **Cause:** `save_reading()` used predictable `settings.json.<pid>.part`; `write_private()` opened it with `create(true).truncate(true)`, following a planted symlink/hard link and truncating its target. The config directory was created without rejecting a symlink. `load_reading()` also read a linked settings file.
+- **Impact / preconditions:** a local actor able to modify the app config folder and trigger a preferences save could redirect the staging write to an arbitrary file writable by the app. A linked settings file could also make the app load external contents as preferences. Not remote unauthenticated.
+- **Fork remediation:** commit `3ee03464b456052e7c96fd9c2f1249d854741411` validates the config directory and settings file, rejects symlink/reparse-point reads, and changes staging writes to remove only an existing regular stale file before `create_new(true)`. Commit `b5d608fdc71d97139435e3feeadc8f926d5fa1d8` adds Unix tests for a linked staging file, linked config directory, and linked settings file. Latest `prefs.rs` blob: `c252e79ee54dee3c51cb95800c681675a50298d4`.
+- **Limitations:** parent config-directory components and concurrent replacement between metadata validation and read remain path-based. Tests/build/format/runtime have not been run.

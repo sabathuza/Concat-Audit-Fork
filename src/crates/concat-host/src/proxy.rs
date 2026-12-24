@@ -430,6 +430,43 @@ pub fn write(
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn proxy_cache_refuses_a_symlinked_project_cache() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("concat-proxy-linked-root-{}", std::process::id()));
+        let outside = std::env::temp_dir().join(format!("concat-proxy-linked-outside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&outside);
+        std::fs::create_dir_all(&root).expect("root");
+        std::fs::create_dir_all(&outside).expect("outside");
+        let sentinel = outside.join("sentinel");
+        std::fs::write(&sentinel, b"keep").expect("sentinel");
+        symlink(&outside, root.join("cache")).expect("cache symlink");
+        let dir = root.join("cache/proxy");
+        assert!(ensure_proxy_directory(&dir).is_err());
+        assert!(!is_safe_proxy_directory(&dir));
+        assert_eq!(std::fs::read(&sentinel).expect("sentinel remains"), b"keep");
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn proxy_partial_reservation_refuses_a_symlink() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("concat-proxy-linked-part-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("root");
+        let victim = root.join("victim");
+        let partial = root.join("copy.part.mp4");
+        std::fs::write(&victim, b"keep").expect("victim");
+        symlink(&victim, &partial).expect("partial symlink");
+        assert!(reserve_proxy_partial(&partial).is_err());
+        assert_eq!(std::fs::read(&victim).expect("victim remains"), b"keep");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// An HDR file's proxy keeps its signal: HEVC, HLG as the file is,
     /// its grey coming back as the same signal - under a name of its own,
     /// so the tone-mapped copy an earlier build wrote is written again.

@@ -1129,3 +1129,9 @@ The current-main Hub bearer-token transport risk has a source-level mitigation c
 Commits: 0f9bd49a4f740969b11563da660a955986c32d4d (implementation), f29e962b2b254b1c6093b971cc4cb6c9034e3423 (malformed URL test correction), 44e7780a8eeb4e9f1c98ed98a5b593c693b3fa4d (test-only constructor).
 
 No Rust test/build execution has been performed. This finding concerns current fork/main only; exact v0.2.14 tag does not contain account.rs or packs.rs, so do not attribute it to that release.
+
+### Windows updater package-name path containment (upstream v0.2.14 + fork/main)
+
+A new cross-platform path review found that `updates.rs::package_from_manifest()` rejected empty names, dot-prefixed names, slash and backslash, but not colon. On Windows, a drive-relative path such as `D:package.exe` has a drive prefix despite containing no separator; joining it to the updates folder can escape that folder and write the partial/final package relative to the current directory on that drive. The manifest is fetched over trusted HTTPS, so this is not an unauthenticated network exploit; it is a path-containment weakness if release metadata is malicious or compromised, and a hardening gap against malformed release manifests.
+
+Current fork/main now rejects colon in package file names and has a regression test using `D:evil.exe`. Commit: 00a0b94ed77477999aaadde46593f6eb916d8e79. No Rust test/build execution has been performed. The exact upstream v0.2.14 source still contains the old validation and remains affected until upstream applies the fix.

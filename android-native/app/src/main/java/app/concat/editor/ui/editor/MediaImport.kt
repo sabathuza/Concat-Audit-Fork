@@ -10,10 +10,15 @@ import java.io.InputStream
  * Copies a picked stream into app-private media storage.
  *
  * The target is created uniquely so concurrent picks with the same display
- * name cannot truncate one another. A failed copy or close removes only the
- * new target; previously imported media is never touched.
+ * name cannot truncate one another. A failed copy, close, or cancellation
+ * check removes only the new target; previously imported media is untouched.
  */
-internal fun copyToMediaDirectory(input: InputStream, mediaDir: File, displayName: String): File {
+internal fun copyToMediaDirectory(
+    input: InputStream,
+    mediaDir: File,
+    displayName: String,
+    ensureActive: () -> Unit = {},
+): File {
     val safeName = displayName
         .replace(Regex("[^A-Za-z0-9._-]"), "_")
         .takeLast(80)
@@ -23,7 +28,14 @@ internal fun copyToMediaDirectory(input: InputStream, mediaDir: File, displayNam
         input.use { source ->
             target = File.createTempFile("picked-", "-$safeName", mediaDir)
             target!!.outputStream().use { destination ->
-                source.copyTo(destination, 1 shl 20)
+                val buffer = ByteArray(1 shl 20)
+                while (true) {
+                    ensureActive()
+                    val count = source.read(buffer)
+                    if (count < 0) break
+                    if (count > 0) destination.write(buffer, 0, count)
+                }
+                ensureActive()
             }
         }
         return checkNotNull(target)

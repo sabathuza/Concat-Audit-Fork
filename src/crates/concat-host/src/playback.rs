@@ -63,6 +63,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 
@@ -366,6 +367,9 @@ struct Pcm {
 
 impl Pcm {
     fn open(path: &Path) -> Result<Pcm, String> {
+        if !is_regular_pcm_file(path) {
+            return Err(format!("refusing linked or non-regular PCM cache {}", path.display()));
+        }
         let file = std::fs::File::open(path)
             .map_err(|error| format!("could not open {}: {error}", path.display()))?;
         // SAFETY: the cache file is written by our own decode, renamed into
@@ -1173,11 +1177,107 @@ fn decode_worker(playback: &Arc<Playback>) {
     }
 }
 
+/// Cache components from the nearest project `cache` root through this folder.
+fn audio_directory_chain(path: &Path) -> Vec<PathBuf> {
+    let mut chain = vec![path.to_path_buf()];
+    let mut current = path;
+    let mut found_cache = current.file_name().and_then(|name| name.to_str()) == Some("cache");
+    while !found_cache {
+        let Some(parent) = current.parent() else { break };
+        if parent == current { break; }
+        current = parent;
+        chain.push(current.to_path_buf());
+        found_cache = current.file_name().and_then(|name| name.to_str()) == Some("cache");
+    }
+    if !found_cache {
+        return vec![path.to_path_buf()];
+    }
+    chain.reverse();
+    chain
+}
+
+fn is_real_audio_directory(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else { return false };
+    if !metadata.is_dir() || metadata.file_type().is_symlink() { return false; }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes() & 0x400 != 0 { return false; }
+    }
+    true
+}
+
+fn is_safe_audio_directory(path: &Path) -> bool {
+    audio_directory_chain(path).iter().all(|part| is_real_audio_directory(part))
+}
+
+fn ensure_audio_directory(path: &Path) -> Result<(), String> {
+    for part in audio_directory_chain(path) {
+        match std::fs::symlink_metadata(&part) {
+            Ok(metadata) => {
+                if !metadata.is_dir() || metadata.file_type().is_symlink() {
+                    return Err(format!("refusing linked or non-directory audio cache {}", part.display()));
+                }
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::MetadataExt;
+                    if metadata.file_attributes() & 0x400 != 0 {
+                        return Err(format!("refusing reparse-point audio cache {}", part.display()));
+                    }
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::create_dir(&part).map_err(|error| format!("{}: {error}", part.display()))?;
+            }
+            Err(error) => return Err(format!("{}: {error}", part.display())),
+        }
+    }
+    Ok(())
+}
+
+fn is_regular_pcm_file(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else { return false };
+    metadata.is_file() && !metadata.file_type().is_symlink()
+}
+
+fn reserve_pcm_temporary(path: &Path) -> Result<std::fs::File, String> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|error| format!("could not create {} exclusively: {error}", path.display()))
+}
+
+fn create_pcm_temporary(directory: &Path, key: &str) -> Result<(PathBuf, std::fs::File), String> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    for _ in 0..128 {
+        let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = directory.join(format!(
+            "{key}.{}.{}.wav.decoding",
+            std::process::id(),
+            sequence
+        ));
+        match reserve_pcm_temporary(&path) {
+            Ok(file) => return Ok((path, file)),
+            Err(error) if std::fs::symlink_metadata(&path)
+                .is_ok_and(|metadata| metadata.file_type().is_symlink()) => {
+                return Err(error);
+            }
+            Err(error) if error.contains("already exists") => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(format!("could not reserve a unique PCM temporary for {key}"))
+}
+
 /// Which files a sweep of `directory` should delete to fit `budget` bytes:
 /// least-recently-modified first, never a `.wav` whose key is in `live`,
 /// plus any `.decoding` leftover older than a day. Returns `None` when the
 /// directory cannot be read (not created yet - nothing to sweep).
 fn sweep_plan(directory: &Path, live: &HashSet<String>, budget: u64) -> Option<Vec<PathBuf>> {
+    if !is_safe_audio_directory(directory) {
+        return None;
+    }
     let entries = std::fs::read_dir(directory).ok()?;
     let now = std::time::SystemTime::now();
 
@@ -1188,7 +1288,10 @@ fn sweep_plan(directory: &Path, live: &HashSet<String>, budget: u64) -> Option<V
     for entry in entries.flatten() {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
-        let Ok(meta) = entry.metadata() else { continue };
+        let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
+        if !meta.is_file() || meta.file_type().is_symlink() {
+            continue;
+        }
 
         // A `.decoding` file is a crashed or torn run once it is old enough
         // that no live decode can still be writing it.
@@ -1336,12 +1439,11 @@ fn decode(
     concat_media::audio::validate_chain(&spec.chain).map_err(|error| error.to_string())?;
 
     let directory = project.join("cache").join("audio");
+    ensure_audio_directory(&directory)?;
     let destination = directory.join(format!("{key}.wav"));
-    if destination.is_file() {
+    if is_regular_pcm_file(&destination) {
         return Pcm::open(&destination);
     }
-    std::fs::create_dir_all(&directory)
-        .map_err(|error| format!("could not create {}: {error}", directory.display()))?;
 
     if let Some(bus) = &spec.bus {
         return mix_span(spec, bus, &directory, key, &destination);
@@ -1421,12 +1523,9 @@ fn write_span(
     destination: &Path,
     fill: impl FnOnce(&mut std::io::BufWriter<std::fs::File>, &mut WavWriter) -> Result<(), String>,
 ) -> Result<Pcm, String> {
-    let temporary = directory.join(format!("{key}.wav.decoding"));
+    let (temporary, reserved) = create_pcm_temporary(directory, key)?;
     let result = (|| -> Result<(), String> {
-        let mut file = std::io::BufWriter::new(
-            std::fs::File::create(&temporary)
-                .map_err(|error| format!("could not create {}: {error}", temporary.display()))?,
-        );
+        let mut file = std::io::BufWriter::new(reserved);
         let mut writer = WavWriter::start(&mut file)?;
         fill(&mut file, &mut writer)?;
         writer.finish(&mut file)

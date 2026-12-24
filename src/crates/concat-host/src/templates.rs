@@ -20,6 +20,7 @@
 //! fill means is defined in one place, and the editor never opens on a
 //! slot with a dead path.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use concat_doc::commands::{self, Command};
@@ -400,14 +401,28 @@ fn copy_assets(from: &Path, to: &Path) -> Result<(), String> {
     let Ok(entries) = std::fs::read_dir(from) else {
         return Ok(()); // a template with no bundled assets
     };
-    std::fs::create_dir_all(to)
+    // The project root is new, so its assets directory must be new too.
+    // Refuse a pre-existing symlink instead of copying through it.
+    std::fs::create_dir(to)
         .map_err(|error| format!("could not create {}: {error}", to.display()))?;
     for entry in entries.filter_map(|entry| entry.ok()) {
         let source = entry.path();
         if source.is_file() {
             let destination = to.join(entry.file_name());
-            std::fs::copy(&source, &destination)
-                .map_err(|error| format!("could not copy {}: {error}", source.display()))?;
+            let mut input = std::fs::File::open(&source)
+                .map_err(|error| format!("could not read {}: {error}", source.display()))?;
+            let mut output = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&destination)
+                .map_err(|error| format!("could not create {}: {error}", destination.display()))?;
+            if let Err(error) = std::io::copy(&mut input, &mut output)
+                .and_then(|_| output.flush())
+            {
+                drop(output);
+                let _ = std::fs::remove_file(&destination);
+                return Err(format!("could not copy {}: {error}", source.display()));
+            }
         }
     }
     Ok(())

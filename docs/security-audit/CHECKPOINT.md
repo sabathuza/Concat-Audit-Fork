@@ -490,3 +490,61 @@ This correction supersedes any implication that current-main `account.rs`/`packs
 6. Verify ureq 2.12.1 redirect semantics from the exact crate source or a focused isolated test.
 7. Keep release-tag v0.2.14 and current-main/fork findings explicitly separated; this shader finding is against the current fork/main blob above unless the exact release tag blob is independently compared.
 
+
+
+## Additional review — 2026-12-24 (WIB), Android permission lifecycle and Automation bind defaults
+
+### Android microphone permission — positive control
+- Files reviewed:
+  - `android-native/app/src/main/AndroidManifest.xml`
+  - `android-native/app/src/main/java/app/concat/editor/ui/editor/Voiceover.kt`
+- `RECORD_AUDIO` is declared with a manifest comment explaining it is for voiceover and requested at runtime.
+- The voiceover UI checks `ContextCompat.checkSelfPermission` when the user begins recording. If already granted, recording starts; otherwise it launches `ActivityResultContracts.RequestPermission()`. The callback starts recording only when `granted == true`.
+- This is a positive least-privilege pattern: microphone permission is not requested on app launch in the reviewed flow; it is requested at the point the user invokes voice recording.
+- Limitation: static source review only; runtime denial, permanent denial, settings-revocation and Android-version behavior were not exercised on a device.
+
+### Android media URI lifecycle — refined positive observation; no defect confirmed
+- Files reviewed:
+  - `android-native/app/src/main/java/app/concat/editor/ui/editor/EditorScreen.kt`
+  - `android-native/app/src/main/java/app/concat/editor/ui/editor/EditorViewModel.kt`
+- Images/video use Android Photo Picker contracts (`PickVisualMedia`, `PickMultipleVisualMedia`); audio uses `OpenDocument` / `OpenMultipleDocuments`.
+- The callbacks pass selected URIs into import/replace/cover operations. The view-model copies each selected URI through `ContentResolver.openInputStream()` into the app's `app.mediaDir` before passing a local file path to the engine.
+- No `takePersistableUriPermission` or `releasePersistableUriPermission` call was found in the inspected Android app source files. Because the observed flow copies selected content into app-private storage rather than retaining the provider URI as project state, persistent URI permission does not appear necessary for the reviewed import flow.
+- Important limitation: the copy occurs asynchronously on an IO dispatcher after the picker callback; a device/runtime test should confirm grants remain usable through that copy, especially when the activity is backgrounded or process pressure occurs. This is a test item, not a confirmed vulnerability.
+- No content upload was observed in these Android picker/copy functions; this does not establish whole-app network non-transmission.
+
+### FileProvider sharing — creation path confirmed
+- `ExportManager.shareIntent()` uses the MediaStore URI when publication succeeded; otherwise it obtains a URI from `FileProvider.getUriForFile()` for the app-private cached export.
+- The outgoing `ACTION_SEND` intent sets MIME type `video/mp4`, includes `EXTRA_STREAM`, and adds `FLAG_GRANT_READ_URI_PERMISSION`; the share sheet is wrapped with `Intent.createChooser()`.
+- The FileProvider is non-exported and allowlisted to cache `exports/` plus app-private log files. The reviewed export path therefore uses a read-only temporary URI grant rather than exposing a filesystem path.
+- Cleanup/lifetime of cached export files is not explicit in the inspected `ExportManager`; cache eviction is Android-managed. This is a storage-retention consideration, not evidence of external access.
+
+### Automation TCP server — application call-site and default bind traced
+- Files reviewed:
+  - `src/crates/concat/src/panes/settings.rs`
+  - `src/crates/concat/src/panes/server_edit.rs`
+  - `src/crates/concat-server/src/lib.rs`
+  - `src/crates/concat-mcp/src/backend.rs`
+- The desktop Settings > Scripts and apps page owns the server enable switch and address/port/token draft. Changes are validated and only applied on Apply; changing the listen address while running may require a restart, and the UI asks about stopping active jobs before that restart.
+- Empty host resolves to loopback; the default listen address is `127.0.0.1:7420`. This is a positive default: it does not expose the server to the LAN.
+- The UI allows a user to enter another valid socket address, including `0.0.0.0` or a LAN address. The page receives a `server_local` flag derived from `is_loopback`, and the server library exposes `is_exposed`; source comments say off-loopback binds need an external encryption layer because TCP JSON-RPC has no TLS.
+- All connections still require a bearer token, but the token does not encrypt the connection. Off-loopback plaintext remains a conditional exposure risk if deliberately configured without a trusted encrypted tunnel or network isolation.
+- MCP `auto` first tries the window's discovery listing and falls back to an in-process headless API; `headless` confines writes to `CONCAT_MCP_ROOTS` or home. The headless backend does not itself open a TCP listener.
+- Windows discovery-file ACL behavior remains unverified beyond source comments that rely on the per-user config folder's permissions.
+
+## Findings register update
+- `ANDROID-MIC-001` — Positive control: runtime microphone permission is requested only when the user starts voiceover; recording starts only after grant.
+- `ANDROID-URI-001` — Refined positive observation / runtime test pending: selected media is copied to app-private storage rather than relying on long-lived provider URIs; no persistable-grant calls found in reviewed app source. Confirm async copy behavior on-device.
+- `ANDROID-SHARE-001` — Positive control: fallback export share uses FileProvider URI with read-only grant; provider is non-exported and path-allowlisted.
+- `MCP-BIND-001` — Positive default with conditional exposure: default address is loopback `127.0.0.1:7420`; UI allows off-loopback binding, which is plaintext and must be protected externally.
+
+## Next queue (updated)
+1. Runtime-test Android picker URI copy after selection for image/video/audio, including activity backgrounding and process pressure; test microphone grant/deny/revoke.
+2. Check Android final merged manifest and actual APK component/permission inventory; no device-side package inspection was performed in this pass.
+3. Review cached export cleanup and logs retention; determine whether explicit age/size cleanup is warranted.
+4. Inspect Windows discovery-file ACL behavior and UI text/state for off-loopback server binds; consider requiring explicit confirmation before enabling plaintext LAN exposure.
+5. Verify ureq 2.12.1 redirects using exact crate source or an isolated test; do not infer Authorization behavior from wrapper alone.
+6. Continue mapping network request call sites to VT DNS/SNI observations and identify any transmission of user-generated content.
+7. Reproduce the shader conditional-break termination gap with tests; no code patch or test run was performed in this pass.
+
+- No application source was changed in this review. No build, unit test, Android runtime test, or GPU runtime test was run.

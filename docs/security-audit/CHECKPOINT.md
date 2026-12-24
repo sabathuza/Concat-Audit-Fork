@@ -943,3 +943,12 @@ The exact upstream source was inspected; the distributed Android APK binary itse
 6. Continue the exact v0.2.14 review of remaining Android components, permissions, network security and dependency/build chain. APK binary decompilation/integrity comparison remains outstanding.
 
 Latest verified source/doc commits in this pass include 87e0ca30041005d971d0183c9f99006fdfc9c8a5 and the subsequent checkpoint update.
+### Extended continuation — 2026-12-24 (shader, CI, MCP test quality)
+
+Additional changes committed after the prior checkpoint:
+- Shader loop analysis now ignores `break` in switch cases, ignores a break in a statically false if branch, and does not count literal/named-constant false break-if. It inspects Naga's function expression arena. This is a partial hardening only; dynamic conditional exits remain unproven and SHADER-LOOP-001 stays open.
+- Four workflows now default GITHUB_TOKEN to `contents: read`: ci.yml, mobile.yml, release.yml, build-app.yml. Release publish job still explicitly requests contents: write.
+- MCP tests strengthened: valid in-root path explicitly closes then reopens before editing/saving; outside-root open asserts no lock file is left.
+Commits: e55cecd30eb4a522d853ebccab3593c291cdd624, eb77def4f3627ed6bbd5e082db1afd1f7b38eaad, 227e4f2cc139dc7cc103a789c0680d2dfcbdd723, 586fed8aff03cbb88dbbdf1a2b47e2310ee1cf18, ee3e1f5a42a1caa57a76d20fed084aada1a2c767, b615d794f6749904f96f9debee62590d3d70f89b, 186298c02ac3863270f7082ef28f1e071b5f3d14, c22ece43f880cc80ab105be0345e1130c7c44604, 2904236880fb273e14a5d3d9171cca537bd5eb87.
+
+No Rust or Android tests have been executed yet. Check actual GitHub workflow runs and logs before marking any fix verified.

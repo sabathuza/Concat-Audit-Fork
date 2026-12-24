@@ -521,6 +521,30 @@ pub fn cached_file(dirs: &AppDirs, sound: &Listed) -> PathBuf {
     cache_dir(dirs).join(format!("{}-{}", &sound.sha256[..12], sound.file))
 }
 
+/// Returns true only for a regular cached file whose bytes match the catalogue digest.
+/// Symlinks are unlinked (never read through); invalid regular files are discarded.
+fn accept_cached_sound(target: &Path, sha256: &str) -> Result<bool, String> {
+    match std::fs::symlink_metadata(target) {
+        Ok(_) if is_regular_file(target) => {
+            if crate::models::verify(target, sha256).is_ok() {
+                Ok(true)
+            } else {
+                std::fs::remove_file(target)
+                    .map_err(|error| format!("could not remove invalid cached sound {}: {error}", target.display()))?;
+                Ok(false)
+            }
+        }
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            std::fs::remove_file(target)
+                .map_err(|error| format!("could not remove linked cached sound {}: {error}", target.display()))?;
+            Ok(false)
+        }
+        Ok(_) => Err(format!("refusing non-file cached sound {}", target.display())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(format!("could not inspect cached sound {}: {error}", target.display())),
+    }
+}
+
 /// Downloads `sound` into the cache from the mirror, then the repository,
 /// and checks it against its digest; a file that does not match is
 /// deleted. Returns where it is. Blocks: a worker's.
@@ -533,21 +557,8 @@ pub fn fetch_sound(
     let dir = cache_dir(dirs);
     ensure_sound_cache_directory(&dir).map_err(Halt::Failed)?;
     let target = cached_file(dirs, sound);
-    match std::fs::symlink_metadata(&target) {
-        Ok(_) if is_regular_file(&target) => {
-            if crate::models::verify(&target, &sound.sha256).is_ok() {
-                return Ok(target);
-            }
-            std::fs::remove_file(&target)
-                .map_err(|error| Halt::Failed(format!("could not remove invalid cached sound {}: {error}", target.display())))?;
-        }
-        Ok(metadata) if metadata.file_type().is_symlink() => {
-            std::fs::remove_file(&target)
-                .map_err(|error| Halt::Failed(format!("could not remove linked cached sound {}: {error}", target.display())))?;
-        }
-        Ok(_) => return Err(Halt::Failed(format!("refusing non-file cached sound {}", target.display()))),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(Halt::Failed(format!("could not inspect cached sound {}: {error}", target.display()))),
+    if accept_cached_sound(&target, &sound.sha256).map_err(Halt::Failed)? {
+        return Ok(target);
     }
     let partial = target.with_extension("partial");
     let mut last = String::new();
@@ -655,6 +666,21 @@ mod tests {
         symlink(dir.join("missing-target"), dir.join("Whoosh.wav")).expect("dangling symlink");
         assert_eq!(free_name(&dir, "Whoosh", "wav"), "Whoosh 2.wav");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cached_sound_rejects_symlink_without_reading_its_target() {
+        use std::os::unix::fs::symlink;
+        let base = scratch("cached-sound-link");
+        let outside = base.join("victim.wav");
+        std::fs::write(&outside, b"external sound").expect("victim");
+        let cached = base.join("cached.wav");
+        symlink(&outside, &cached).expect("cache symlink");
+        assert!(!accept_cached_sound(&cached, &"0".repeat(64)).expect("reject link"));
+        assert_eq!(std::fs::read(&outside).expect("victim remains"), b"external sound");
+        assert!(std::fs::symlink_metadata(&cached).is_err(), "only the link entry is removed");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[cfg(unix)]

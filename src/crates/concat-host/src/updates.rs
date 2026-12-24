@@ -648,8 +648,7 @@ fn replace_appimage_at(package: &Path, target: &Path) -> Result<(), String> {
                 use std::os::unix::fs::OpenOptionsExt;
                 options.mode(0o700);
             }
-            match options.open(&path)
-            {
+            match options.open(&path) {
                 Ok(file) => {
                     reserved = Some((path, file));
                     break;

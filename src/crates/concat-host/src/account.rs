@@ -468,23 +468,8 @@ impl Store {
 /// Writes `text` to `path` as a file only this account can read, from the
 /// moment it exists.
 fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
-    use std::io::Write;
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(path)?;
-    #[cfg(unix)]
-    {
-        // A file that was already there keeps the mode it had.
-        use std::os::unix::fs::PermissionsExt;
-        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-    }
-    file.write_all(text.as_bytes())?;
-    file.sync_all()
+    crate::projects::write_private_bytes_whole(path, text.as_bytes())
+        .map_err(std::io::Error::other)
 }
 
 #[cfg(target_os = "macos")]
@@ -1064,6 +1049,25 @@ mod tests {
             Ok(Progress::Ended(Ending::Failed(_)))
         ));
         assert_eq!(store.load(), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saving_a_sign_in_does_not_follow_a_symlink_at_the_token_path() {
+        use std::os::unix::fs::symlink;
+
+        let folder = tempfile::tempdir().expect("config");
+        let outside = tempfile::tempdir().expect("outside");
+        let victim = outside.path().join("victim");
+        std::fs::write(&victim, b"keep").expect("victim");
+        let token_path = folder.path().join("hub-sign-in");
+        symlink(&victim, &token_path).expect("token symlink");
+
+        let store = Store::File(token_path.clone());
+        store.save("secret-token").expect("atomic replacement");
+        assert_eq!(std::fs::read(&victim).expect("victim remains"), b"keep");
+        assert!(!token_path.symlink_metadata().expect("token entry").file_type().is_symlink());
+        assert_eq!(store.load().as_deref(), Some("secret-token"));
     }
 
     #[cfg(unix)]

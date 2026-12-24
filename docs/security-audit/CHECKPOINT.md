@@ -1162,3 +1162,7 @@ Fork/main remediation:
 - API project create and template instantiate canonicalize and re-check the selected location before writing/adopting.
 
 Regression tests cover a pre-existing project folder with an assets symlink, a symlinked template-assets destination, and create through an in-root symlink alias. Commits: 042fd532701eff100bb50c15ccffff939e517063 (project root), 6cbea74f6c6dee57ee8102dc6945d4e6075e788e (asset copy), 38171178966fba7ed80a9a176525355f4f4b2ee5 and d183a99877ef71af0f4fb0575114f3402e3141c6 (tests), 9a8cd969982c135a265484807e82667feddaa145 (API canonical locations), 5755aca244a752cbe3d4060d9e3a3acc72b2489d (API test). No Rust tests/build have been run. Exact upstream v0.2.14 source remains affected.
+
+### Template instantiation and project creation path canonicalization
+
+The API now canonicalizes and re-checks the selected parent location before both ProjectCreate and ProjectInstantiate, then passes only the canonical parent to the host. This aligns their path handling with ProjectOpen and avoids keeping an in-root symlink alias in the returned session/lock path. The Unix API test verifies a project created through a symlink alias is actually stored and held under the canonical path. Commits: 9a8cd969982c135a265484807e82667feddaa145 and 5755aca244a752cbe3d4060d9e3a3acc72b2489d. No Rust tests/build have been run.

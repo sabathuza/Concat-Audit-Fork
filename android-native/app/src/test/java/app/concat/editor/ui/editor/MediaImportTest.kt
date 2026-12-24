@@ -17,6 +17,7 @@ class MediaImportTest {
     fun failedStreamCopyRemovesOnlyItsPartialTarget() {
         val directory = Files.createTempDirectory("concat-media-import-test").toFile()
         try {
+            val preexisting = File(directory, "keep.bin").apply { writeText("keep") }
             val broken = object : InputStream() {
                 private var sent = false
 
@@ -38,9 +39,10 @@ class MediaImportTest {
                 assertEquals("injected stream failure", expected.message)
             }
 
-            assertTrue(
-                "a failed copy must not leave an orphaned partial file",
-                directory.listFiles().orEmpty().isEmpty(),
+            assertEquals("keep", preexisting.readText())
+            assertEquals(
+                listOf(preexisting),
+                directory.listFiles().orEmpty().toList(),
             )
         } finally {
             directory.deleteRecursively()

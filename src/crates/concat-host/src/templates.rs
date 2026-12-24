@@ -763,7 +763,8 @@ mod tests {
         std::fs::write(&victim, b"outside").expect("victim");
         symlink(&outside, templates_dir(&config)).expect("library symlink");
 
-        assert!(save(&config, &template_document().0, &hd(), "", "Redirect").is_err());
+        let (doc, _, _) = template_document();
+        assert!(save(&config, &doc.0, &hd(), "", "Redirect").is_err());
         assert!(list(&config).is_empty(), "listing refuses linked library");
         assert!(delete(&config, victim.to_str().expect("path")).is_err());
         assert_eq!(std::fs::read(&victim).expect("victim remains"), b"outside");

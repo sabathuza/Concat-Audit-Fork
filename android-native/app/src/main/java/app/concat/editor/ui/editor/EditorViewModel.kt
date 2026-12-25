@@ -698,7 +698,7 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
     }
 
     /**
-     * Picked pictures are imported and placed on first-free overlay lanes
+     * Picked pictures are imported and placed on newly-created top lanes
      * together, so a failure cannot leave only some of the selected clips.
      */
     fun importOverlay(uris: List<Uri>) {

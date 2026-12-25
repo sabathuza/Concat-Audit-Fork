@@ -2168,3 +2168,27 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 5. Windows: continue prioritizing filesystem resolver behavior and local media import resource bounds.
 
 - No application code was changed. This entry is static source/dependency review plus documentation review; no builds, test suites, emulator tests, or Windows runtime tests were run.
+
+
+## Follow-up — Android backup and multi-file import revalidation (2026-12-25 WIB)
+
+### Backup policy revalidation
+- Re-fetched `android-native/app/src/main/AndroidManifest.xml` (blob `d8908deca426b0fdea4bf29464be474bb3070a50`) and `android-native/app/build.gradle.kts` (blob `68e0536c2b000ba33a3fff90d3f295fe4ee59309`). The app manifest still has no explicit `allowBackup`, `dataExtractionRules`, or `fullBackupContent`; target SDK remains 35.
+- Re-fetched `ConcatApplication.kt` (blob `9d6c2fdc47ec40041d6054243407a29fdf63bad9`): picked source media is stored in `filesDir/media`. This continues to support `ANDROID-BACKUP-MEDIA-001` as a backup-privacy configuration finding. It is not evidence of public exposure or account compromise.
+- `projectsDir` is under `getExternalFilesDir(null)` when available. Its backup behavior and intended restore policy were not conclusively assessed in this pass; do not assume it is excluded.
+- The merged release manifest, generated backup rules, actual backup transport, and restore behavior remain unverified. No backup policy patch was applied because the intended distinction between imported source media and restorable project/settings data needs to be preserved.
+
+### Multi-file import and cleanup revalidation
+- Re-fetched `EditorViewModel.kt` (blob `559c52aa8bd12190a103df377f16137e287f3502`) and `MediaImport.kt` (blob `a6b0320ab1dee908befc832c1743cdf4a21d49e4`). `import()` and `importOverlay()` process URIs sequentially; a later failure does not visibly roll back earlier media imports already accepted by the engine. This is an unresolved partial-batch behavior, not yet classified as a defect because keeping successfully imported media in the project bin may be intentional.
+- `withPickedFile()` removes a copied file if copying/adoption fails before successful completion. Once `api.import()` returns successfully, the media copy is intentionally retained for project use. Subtitle import explicitly deletes its temporary copy after processing.
+- The copy loop remains unbounded by per-file bytes, aggregate batch bytes/count, free-space preflight, or an explicit copy deadline. Existing unit tests cover partial stream failure, close failure, cancellation, adoption failure/cancellation, success, and duplicate display names; they do not cover size/quota limits, disk-full, slow providers, or partial multi-file adoption.
+- No application code changed. No Gradle/Rust build, test execution, merged-manifest inspection, emulator/device backup test, or Windows runtime test was performed.
+
+### Updated next queue
+1. Android: inspect manifest-merger inputs/release merged manifest and determine whether any dependency contributes backup attributes/rules; verify cloud and device-transfer backup behavior in a controlled test.
+2. Android: establish a product-safe per-file and aggregate import policy; then implement byte-counting/cancellation and disk-full tests only after choosing limits.
+3. Android: trace engine media adoption and project deletion to determine whether retained imported media becomes orphaned or is correctly reclaimed.
+4. Android/Windows: continue SVG resolver containment review with benign sibling, parent-traversal, absolute-path, and symlink fixtures; no sensitive-file probing.
+5. Windows: retain the benign loopback-only FFmpeg playlist test; no private-network or third-party probing.
+
+- Status remains ongoing. No new confirmed remote exploit or malware finding was established in this pass.

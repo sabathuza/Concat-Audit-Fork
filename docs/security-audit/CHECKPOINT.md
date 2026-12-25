@@ -2399,3 +2399,27 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 - `spawn_in_project` submits to the scheduler's `Io` lane with a project epoch. The epoch prevents results from being delivered into a different/closed project; it is not a per-file probe timeout or an import batch size/byte limit.
 - Probing is sequential within this job (not an unbounded one-task-per-file fan-out), which reduces concurrency amplification, but the total work and result vector remain proportional to the entire user-supplied path batch. No cancellation token, per-file deadline, or aggregate-byte preflight is visible in this import handler.
 - This refines the assessment: the source does not show unlimited parallel FFmpeg probes from this handler, but it does show one potentially unbounded sequential batch job and result collection. Keep the issue classified as a local user-mediated resource-hardening gap, not a demonstrated denial of service.
+
+## Follow-up — SVG source-size and shared media-import resource boundaries (2026-12-25 WIB)
+
+### SVG source read
+- Reviewed `src/crates/concat-media/src/svg.rs` at the current PR head.
+- `svg::readable(path)` obtains metadata and checks whether a cached drawing exists. If it must render, it calls `std::fs::read(path)` to load the entire SVG source into a `Vec<u8>` before parsing.
+- The renderer constrains the output drawing's longest side to 3840 pixels and checks whether `tiny_skia::Pixmap::new(width, height)` succeeds. This is an output-raster bound, not a source-file byte bound; it does not prevent the complete source file from being read and parsed first.
+- The project media-bin path invokes `concat_media::probe`, which calls `svg::readable` for SVG/SVGZ inputs. The same readable path is also used by the decoder for later picture processing (previously reviewed).
+- Android's copied media imports have a per-file streaming ceiling of 1 GiB, and its multi-file picker has 50-file / 4-GiB limits. Those controls bound the Android copy path but do not provide a practical SVG-specific parser budget; desktop imports operate on filesystem paths directly and do not use the Android copy helper.
+- Candidate: `MEDIA-SVG-UNBOUNDED-SOURCE-001`.
+- Classification: **LOCAL INPUT RESOURCE-EXHAUSTION HARDENING GAP; NOT REPRODUCED**. A very large or pathological SVG may consume substantial memory/CPU during source read and parsing. No OOM, hang, crash, or malicious SVG reproduction was performed.
+- No production patch made. Proposed mitigation: reject SVG/SVGZ source files above an explicit byte ceiling before `std::fs::read`, and add tests for exact-boundary acceptance, over-boundary rejection, SVGZ handling, and cache-hit behavior. Choose the ceiling based on representative legitimate design-tool SVGs and test sibling image compatibility. Consider separately bounding referenced sibling-image decoding and parse/render time; source-byte cap alone does not constrain all SVG complexity.
+ 
+### Shared import boundary review
+- `MediaMsg::Import(paths)` is the common desktop media-bin handler reached from the filtered Media Bin dialog, unfiltered File > Import dialog, and Windows drag-and-drop. It receives the full vector, schedules one project-scoped I/O job, probes every path sequentially, and collects every result before delivery.
+- The project epoch in `spawn_in_project` prevents stale results being applied to a different project; it is not a cancellation deadline or count/byte budget.
+- Android's `withPickedFiles` enforces 50 files and 4 GiB while streaming each URI to app-private storage. Single-file replace, cover-picture and subtitle helpers use the 1-GiB per-file cap. This review did not identify a route in the inspected Android ViewModel methods that copies picked content without `copyIn`; the desktop path remains distinct.
+- The narrowest practical desktop enforcement point appears to be the shared `MediaMsg::Import(paths)` handler before scheduling probes, with byte accounting based on filesystem metadata plus a streaming/actual-size check where feasible. Metadata-only checks are not sufficient against concurrent file replacement or sparse/virtual files; a safe implementation should define behavior for unreadable files and avoid reading every file fully just to count it.
+- No desktop code change made because an untested hard-coded threshold could reject legitimate professional media workflows. Need define product-compatible limits and add focused unit tests before patching.
+
+### Validation
+- Source review only. No SVG stress test, Windows runtime import, Android runtime test, memory profiling, or build/test was run.
+- These candidates remain distinct from the FFmpeg nested-resource/network candidate. No SSRF, arbitrary-file-read, or remote attacker-to-import path is established by this pass.
+- Next: inspect available test seams around `MediaMsg::Import` and SVG parsing; determine whether an existing media-size policy or user-configurable setting exists; propose measured desktop limits before changing code.

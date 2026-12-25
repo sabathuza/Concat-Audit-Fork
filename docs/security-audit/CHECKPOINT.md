@@ -2469,3 +2469,26 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 - Documentation-only checkpoint; no production code changed.
 - PR #8 remains open and unmerged. Latest pull_request workflow lookup for checkpoint commit dd921109b3e79f145acfa615b27204b6d6ef313e returned no runs.
 - Next: if continuing this line, inspect the exact locked Windows archive's build configuration or safely test only a controlled local media fixture against the shipped runtime. Keep the result separate from the already documented import-resource hardening gaps.
+
+
+## Additional SVG resource-boundary review — 2026-12-25 (WIB)
+
+### SVG/SVGZ unbounded source and decompression allocation
+- Reviewed branch source: `src/crates/concat-media/src/svg.rs` (blob `750c47825a422c515d17e18addab26b71617baab`), `src/crates/concat-media/Cargo.toml` (blob `e5586ef486798dcdf810749a9193f33d998635d4`).
+- `readable()` obtains metadata, checks the generated-PNG cache, then calls `std::fs::read(path)` with no source-byte ceiling before parsing.
+- `.svgz` is explicitly accepted by `is_svg()`. The direct `resvg = "0.48"` dependency does not disable default features; upstream resvg/usvg v0.48.1 defaults include `svgz`.
+- Exact upstream implementation reviewed at `linebender/resvg` tag v0.48.1: `Tree::from_data()` detects gzip data and calls `decompress_svgz()`; that function creates a Vec and calls `GzDecoder::read_to_end()` without an output-size limit. Therefore a small compressed SVGZ can expand to a much larger allocation before XML parsing.
+- usvg v0.48.1 does enforce a maximum of 1,000,000 SVG elements, which is a useful parser guard, but it does not bound the decompressed byte buffer or the initial full-file read.
+- SVG fixtures directory currently contains no SVG/SVGZ sample assets; its listed fixtures are small video/audio samples, so this repository does not provide compatibility evidence for selecting a safe production size threshold.
+- Classification: `MEDIA-SVG-SVGZ-UNBOUNDED-INPUT-001` — **LOCAL INPUT RESOURCE-EXHAUSTION HARDENING GAP; NOT REPRODUCED**. Source behavior is confirmed; no OOM, hang, crash, or crafted decompression-bomb reproduction was performed.
+- Proposed mitigation for a future patch: enforce a documented compressed-source byte ceiling before reading and a separate bounded decompressed-output ceiling in a controlled SVGZ decode path; preserve ordinary SVG compatibility based on real design-tool sample measurements. Add exact-boundary/over-limit, SVGZ expansion, malformed gzip, and cache-hit regression tests. A pre-read metadata check alone is not a complete race-safe read bound; the actual read/decompression must stop at the limit.
+
+### Windows shared import batch boundary — compatibility evidence update
+- Reconfirmed `src/crates/concat/src/panes/media_bin.rs`: `MediaMsg::Import(Vec<PathBuf>)` schedules one worker that sequentially probes every supplied path and collects all results; this shared boundary has no visible path-count, aggregate-byte, or per-probe deadline guard.
+- `src/crates/concat-media/fixtures` contains no representative large production media or SVG samples. The available fixtures are only about 1.7 KB–53 KB. Therefore they cannot justify a desktop cap compatible with professional editing workloads.
+- Keep `WINDOWS-MEDIA-IMPORT-RESOURCE-001` classified as a **LOCAL USER-INTERACTION RESOURCE-EXHAUSTION HARDENING GAP; NOT REPRODUCED**. No arbitrary desktop limit was introduced.
+
+### Validation and state
+- Documentation-only checkpoint; no production code changed in this pass.
+- No tests/builds/runtime stress tests were executed. The upstream resvg source review is static and pinned to tag v0.48.1.
+- PR #8 remains open and unmerged at the time of this checkpoint. CI status must be checked against the resulting checkpoint commit; absence of a run is not a passing test.

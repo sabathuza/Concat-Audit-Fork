@@ -2301,3 +2301,34 @@ No application source code was modified in this session. Only this audit checkpo
 - This establishes only that the reviewed native JSON-RPC API has no dedicated project-delete operation. It does not prove that the Android UI, desktop UI, file manager, or another filesystem helper cannot delete project directories. `project.close` is a session operation and must not be interpreted as deleting the project.
 - `ConcatApplication.kt` on current `main` (blob `9d6c2fdc47ec40041d6054243407a29fdf63bad9`) confirms project roots are created under `getExternalFilesDir(null)/Concat` when available, otherwise `filesDir/Concat`, while picked originals are copied under `filesDir/media`. These are separate locations; the reviewed backup exclusions cover only `filesDir/media/`.
 - Status: project-directory deletion and orphaned imported-media lifecycle remain unresolved pending UI/file-helper call-site review and runtime observation.
+
+## Follow-up — Android project deletion and Windows server boundary review (2026-12-25 WIB)
+
+### Android project deletion — confirmed UI behavior
+- Re-fetched `android-native/app/src/main/java/app/concat/editor/ui/projects/ProjectsScreen.kt`, blob `10c966382017dbe822c9bb97892b9b86faa5d6a3`.
+- `ProjectsViewModel.delete(project)` first attempts `app.api.close(project.path, save = false)`, deliberately ignores close errors, then runs `File(project.path).deleteRecursively()` on `Dispatchers.IO`. The delete operation is direct filesystem deletion; it is not a native `project.delete` API call. The screen presents a confirmation dialog before invoking it.
+- `reload()` populates the UI from `app.api.listProjects()`, filtering only `File(it.path).isDirectory`; card calculation reads the project folder and metadata.
+- Re-fetched `src/crates/concat-host/src/projects.rs`, blob `363bd548377acb29367d1995acdc4599b2998dde`. `projects::list(config)` reads `recents.json` and filters entries with `is_project(path)`; `is_project` checks only whether a recognized manifest file exists in that path. The recents reader accepts absolute paths from the JSON and does not itself confine them to the app's configured projects directory.
+- Security interpretation: the Android UI's delete action can recursively delete any directory represented by a valid recent-project entry, not just a child of `app.projectsDir`. Under normal app operation, recents are written by Concat and the config file is app-private. No external attacker-controlled path injection or exploit path was demonstrated. If the app-private recents file is tampered with by another process that already has same-app/private-data access (or by a compromised app process), a forged entry pointing to another directory containing a Concat manifest could cause the user-confirmed delete action to remove that directory recursively. This is a **defense-in-depth path-confinement gap**, not a confirmed remote vulnerability.
+- Recommended hardening: before deletion, canonicalize the project path and require it to be a strict descendant of the app's designated projects root; reject the root itself, symlink escapes, and paths outside the root. Use a safe native delete API or a shared validated helper so the same policy applies to every UI/platform. Show an error when deletion returns false or fails. Add benign temporary-directory tests for in-root deletion, outside-root refusal, root refusal, symlink escape, and close failure.
+- Media lifecycle: deletion removes the project folder, but imported source media are stored separately under `filesDir/media`. No ownership/reference cleanup was established in this review. Treat orphan cleanup as unresolved; do not automatically delete shared media without a reference/ownership model.
+
+### Windows/local server boundary review — source-level observations
+- Re-fetched current-main `src/crates/concat-server/src/lib.rs`, blob `b169f0289c4693ee71cfec0d78ee73f3b2b14021`, and `src/crates/concat-server/src/discovery.rs`, blob `aba0c6abf1d9a954f7befd2d6e1dfdfd931d30d4`.
+- `Config::check()` rejects Unix sockets on non-Unix platforms and validates a configured non-empty token. TCP listener binding is explicit through `Config.json`; the server itself does not silently bind TCP when no address is configured.
+- Empty `Config::roots` resolves to `home_root()`, which uses `HOME`, then `USERPROFILE`, and falls back to current directory. Explicit roots are passed into `Api::restrict_writes_to`; the API resolves roots and rejects parent components in requested write paths, resolves symlinks as far as possible, and re-checks project open/save boundaries.
+- Discovery stores the token in `automation.json`. Unix file mode 0600 is enforced in code; Windows relies on the config directory's per-user ACLs, as stated in source comments. No Windows ACL inspection or runtime verification was performed.
+- The server has no TLS. Non-loopback TCP binding remains a deliberate operator-controlled exposure with bearer-token authentication but no transport encryption. Keep it loopback-only unless a trusted encrypted tunnel is used.
+- Remaining Windows checks: inspect actual Windows app call sites/default bind settings; verify ACL inheritance and discovery-file protection; test path canonicalization and symlink/junction behavior on Windows; test cleanup and listener shutdown; validate write-root behavior for drive roots, UNC paths, junctions, and case-insensitive paths. No Windows runtime test was run.
+
+### Evidence and status
+- Reviewed current upstream `main`, not the exact v0.2.14 tag; these observations must not be retroactively attributed to the APK without exact-tag verification.
+- Static source review only. No source code changed; no Gradle/Rust build, test, emulator/device test, Windows runtime test, or destructive filesystem test was run.
+- Audit remains ongoing. No remote exploit or malware finding is claimed from this review.
+
+### Updated next queue
+1. Trace Android imported-media ownership/reference cleanup and determine whether project deletion intentionally retains shared source files or leaves orphans.
+2. Add path-confinement validation to the project-delete UI/native boundary before treating the deletion path as hardened; test with temporary directories and symlink fixtures.
+3. Trace Windows app call sites and defaults for local server binding; verify Windows config-folder ACLs and discovery token handling.
+4. Run Windows tests for root confinement, junction/symlink escape, drive/UNC path handling, SVG canonicalization, and server shutdown.
+5. Reconcile PR #8 against the latest main without merging its divergent history; run Android and Rust CI after selective integration.

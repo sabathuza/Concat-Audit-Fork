@@ -3085,6 +3085,109 @@ mod tests {
     }
 
     #[test]
+    fn media_import_batch_request_parses_placement_mode() {
+        let request: Request = serde_json::from_value(json!({
+            "method": "media.importBatch",
+            "path": "/p",
+            "files": ["/a.mp4", "/b.mp4"],
+            "start": 1.5,
+            "placement": "overlay"
+        }))
+        .expect("parses");
+        assert_eq!(
+            request,
+            Request::MediaImportBatch {
+                path: "/p".to_owned(),
+                files: vec!["/a.mp4".to_owned(), "/b.mp4".to_owned()],
+                start: 1.5,
+                placement: MediaImportPlacement::Overlay,
+            }
+        );
+    }
+
+    #[test]
+    fn batch_media_import_and_sequence_placement_are_one_undoable_edit() {
+        let (mut api, scratch, _) = api();
+        let path = project(&mut api, &scratch, "Batch sequence");
+        let files = vec![
+            still("/picked/first.png").doc().expect("first media"),
+            still("/picked/second.png").doc().expect("second media"),
+        ];
+        let placed = api
+            .apply_doc(
+                &path,
+                DocCommand::ImportMediaAndPlace {
+                    media: files,
+                    start: Tick::ZERO,
+                    overlay: false,
+                },
+            )
+            .expect("batch placement");
+        assert!(placed.can_undo);
+        assert_eq!(doc(&api, &path).tables().media.iter().count(), 2);
+        assert_eq!(clips(&api, &path).len(), 2);
+
+        let undone = view(ok(api.dispatch(Request::EditUndo { path: path.clone() })));
+        assert!(!undone.can_undo);
+        assert_eq!(doc(&api, &path).tables().media.iter().count(), 0);
+        assert!(clips(&api, &path).is_empty());
+    }
+
+    #[test]
+    fn batch_overlay_import_places_every_clip_on_a_separate_lane_in_one_undo_step() {
+        let (mut api, scratch, _) = api();
+        let path = project(&mut api, &scratch, "Batch overlay");
+        let files = vec![
+            still("/picked/overlay-one.png").doc().expect("first media"),
+            still("/picked/overlay-two.png").doc().expect("second media"),
+        ];
+        let placed = api
+            .apply_doc(
+                &path,
+                DocCommand::ImportMediaAndPlace {
+                    media: files,
+                    start: Tick::ZERO,
+                    overlay: true,
+                },
+            )
+            .expect("overlay placement");
+        assert!(placed.can_undo);
+        let clips = clips(&api, &path);
+        assert_eq!(clips.len(), 2);
+        assert_ne!(clips[0].1.lane, clips[1].1.lane);
+        assert_eq!(secs(clips[0].1.start), secs(clips[1].1.start));
+        assert_eq!(doc(&api, &path).tables().media.iter().count(), 2);
+
+        let undone = view(ok(api.dispatch(Request::EditUndo { path: path.clone() })));
+        assert!(!undone.can_undo);
+        assert_eq!(doc(&api, &path).tables().media.iter().count(), 0);
+        assert!(clips(&api, &path).is_empty());
+    }
+
+    #[test]
+    fn batch_import_rejects_invalid_batch_before_mutating_the_project() {
+        let (mut api, scratch, _) = api();
+        let path = project(&mut api, &scratch, "Rejected batch");
+        assert!(api
+            .import_batch(&path, &[], 0.0, MediaImportPlacement::Sequence)
+            .is_err());
+        let too_many = vec!["/not-probed".to_owned(); 51];
+        assert!(api
+            .import_batch(&path, &too_many, 0.0, MediaImportPlacement::Sequence)
+            .is_err());
+        assert!(api
+            .import_batch(
+                &path,
+                &["/definitely/missing/media.mp4".to_owned()],
+                0.0,
+                MediaImportPlacement::Sequence,
+            )
+            .is_err());
+        assert_eq!(doc(&api, &path).tables().media.iter().count(), 0);
+        assert!(clips(&api, &path).is_empty());
+    }
+
+    #[test]
     fn a_response_is_a_result_or_an_error_object() {
         let worked = serde_json::to_value(Response::Result(Reply::Done(Done {}))).expect("json");
         assert_eq!(worked, json!({ "result": {} }));

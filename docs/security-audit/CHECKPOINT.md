@@ -2425,3 +2425,29 @@ No application source code was modified in this session. Only this audit checkpo
 - The normal desktop Automation configuration is disabled and loopback-only by default. The previously recorded non-loopback plaintext risk is conditional on enabling/changing the listener address.
 - Windows per-user config/data path convention is confirmed in source; actual ACL security is unverified.
 - No source code changed; no runtime, Windows ACL, Gradle or Rust tests were run.
+
+
+
+## Follow-up — 2026-12-25 (WIB): Windows directory migration and Automation UI warning logic
+
+### Windows data migration defenses
+- File reviewed: `src/crates/concat-host/src/dirs.rs`, blob `17a852d50cf480f1550827089da3d591a590a0ce`.
+- `move_data()` migrates only a fixed allowlist of ten data subdirectories from the old roaming directory to the local-data directory. It uses `symlink_metadata` for the destination, so a dangling destination symlink is treated as occupied and not overwritten.
+- `is_real_directory()` rejects ordinary symlinks and, on Windows, explicitly rejects any directory with `FILE_ATTRIBUTE_REPARSE_POINT`. This is a useful defense against migrating a junction/reparse-point data folder and accidentally treating its target as app-owned storage.
+- Existing tests cover a Unix symlinked source folder and ordinary migration behavior. They do not include a Windows-gated junction/reparse-point test, ACL checks, race conditions between metadata check and rename, or a Windows runtime test.
+- The separate legacy-root `adopt()` path checks `former.is_dir()` and `former.is_symlink()`, but unlike `is_real_directory()`, does not explicitly inspect `FILE_ATTRIBUTE_REPARSE_POINT`. Whether Windows Rust's `is_symlink()` classifies all directory junction/reparse-point types in this case was not verified. Treat this as a Windows test gap / hardening question, not a confirmed vulnerability. Add a Windows-specific test proving a junction at the former root is not followed or unintentionally adopted.
+- `move_data()` checks source metadata and then calls rename; no handle-based atomic no-follow operation is visible in this helper. A same-user process able to mutate the config directory concurrently may create a TOCTOU window. Practical exploitability depends on Windows directory ACLs and concurrent write access; no exploit demonstrated.
+- No test of UNC, drive roots, case-insensitive path comparisons, junction traversal, or actual ACL inheritance was run.
+
+### Automation Settings warning behavior
+- File reviewed: `src/crates/concat/src/panes/settings.rs`, blob `117bbf0c90128dd84db867b11b23cedd54b88870`.
+- Settings data exposes `server_local = is_loopback(host)` to the UI and the code comment explicitly states that non-loopback hosts can be reached from the network and the Automation page says so.
+- The helper's unit tests classify loopback IPv4, IPv6 and localhost as local, and wildcard/LAN/name/empty hosts as non-local. These are source tests only; no test execution occurred.
+- The Slint presentation file containing the actual warning text/visibility was not located in this pass, so I cannot confirm exactly how prominent the warning is, whether it appears before Apply, or whether it requires acknowledgement. The code provides a warning signal, but UI effectiveness remains unverified.
+- This does not change the earlier conclusion: the desktop server is disabled by default and defaults to 127.0.0.1; non-loopback binding is an explicit user configuration.
+
+### Classification and next steps
+- No new confirmed vulnerability established.
+- Windows directory migration has defense-in-depth against reparse-point data subdirectories; legacy-root adoption needs a Windows junction-specific test and runtime validation.
+- Next: locate the generated/Slint Automation page and verify the warning is visible before applying a non-loopback address; add/execute Windows tests for junction migration, directory ACLs and path handling; trace all remaining Windows filesystem consumers for reparse-point behavior.
+- No application source was changed. No Windows runtime test, build, or automated test was run.

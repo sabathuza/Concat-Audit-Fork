@@ -9,6 +9,7 @@ import java.io.InputStream
 import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -168,6 +169,52 @@ class MediaImportTest {
             }
             assertTrue("a cancelled native adoption may already have committed; preserve its source file", file.exists())
             assertEquals("content", file.readText())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun rejectedBatchRemovesEveryNewCopiedFile() = runBlocking {
+        val directory = Files.createTempDirectory("concat-media-import-test").toFile()
+        try {
+            val files = listOf(
+                copyToMediaDirectory("one".byteInputStream(), directory, "one.mp4"),
+                copyToMediaDirectory("two".byteInputStream(), directory, "two.mp4"),
+            )
+            try {
+                withFilesCleanupOnFailure(files) {
+                    throw IOException("injected batch rejection")
+                }
+                throw AssertionError("batch should fail")
+            } catch (expected: IOException) {
+                assertEquals("injected batch rejection", expected.message)
+            }
+            assertTrue(files.none(File::exists))
+            assertTrue(directory.listFiles().orEmpty().isEmpty())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun cancelledBatchPreservesEveryFileBecauseCommitMayHaveSucceeded() = runBlocking {
+        val directory = Files.createTempDirectory("concat-media-import-test").toFile()
+        try {
+            val files = listOf(
+                copyToMediaDirectory("one".byteInputStream(), directory, "one.mp4"),
+                copyToMediaDirectory("two".byteInputStream(), directory, "two.mp4"),
+            )
+            try {
+                withFilesCleanupOnFailure(files) {
+                    throw kotlinx.coroutines.CancellationException("cancelled")
+                }
+                throw AssertionError("batch should be cancelled")
+            } catch (expected: kotlinx.coroutines.CancellationException) {
+                assertEquals("cancelled", expected.message)
+            }
+            assertTrue(files.all(File::exists))
+            assertEquals(listOf("one", "two"), files.map(File::readText))
         } finally {
             directory.deleteRecursively()
         }

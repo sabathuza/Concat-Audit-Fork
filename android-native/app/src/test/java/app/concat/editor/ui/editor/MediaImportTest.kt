@@ -6,6 +6,7 @@ package app.concat.editor.ui.editor
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import app.concat.editor.api.ApiException
 import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -125,7 +126,7 @@ class MediaImportTest {
             val file = copyToMediaDirectory("content".byteInputStream(), directory, "clip.mp4")
             try {
                 withFileCleanupOnFailure(file) {
-                    throw IOException("injected adoption failure")
+                    throw ApiException("refused", "injected adoption failure")
                 }
                 throw AssertionError("adoption should fail")
             } catch (expected: IOException) {
@@ -183,7 +184,7 @@ class MediaImportTest {
             )
             try {
                 withFilesCleanupOnFailure(files) {
-                    throw IOException("injected batch rejection")
+                    throw ApiException("refused", "injected batch rejection")
                 }
                 throw AssertionError("batch should fail")
             } catch (expected: IOException) {
@@ -191,6 +192,29 @@ class MediaImportTest {
             }
             assertTrue(files.none { it.exists() })
             assertTrue(directory.listFiles().orEmpty().isEmpty())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun ambiguousTransportFailurePreservesBatchFiles() = runBlocking {
+        val directory = Files.createTempDirectory("concat-media-import-test").toFile()
+        try {
+            val files = listOf(
+                copyToMediaDirectory("one".byteInputStream(), directory, "one.mp4"),
+                copyToMediaDirectory("two".byteInputStream(), directory, "two.mp4"),
+            )
+            try {
+                withFilesCleanupOnFailure(files) {
+                    throw IOException("response lost after native call")
+                }
+                throw AssertionError("the transport should fail")
+            } catch (expected: IOException) {
+                assertEquals("response lost after native call", expected.message)
+            }
+            assertTrue(files.all { it.exists() })
+            assertEquals(listOf("one", "two"), files.map { it.readText() })
         } finally {
             directory.deleteRecursively()
         }

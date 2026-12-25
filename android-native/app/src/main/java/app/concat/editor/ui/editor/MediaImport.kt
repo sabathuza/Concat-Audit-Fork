@@ -77,13 +77,25 @@ internal fun copyToMediaDirectory(
 internal suspend fun <T> withFileCleanupOnFailure(
     file: File,
     action: suspend (File) -> T,
+): T = withFilesCleanupOnFailure(listOf(file)) { action(file) }
+
+/**
+ * Cleans every newly-copied file after a definitive batch rejection.
+ * Cancellation is ambiguous because the native transaction may already
+ * have committed before the coroutine loses its dispatcher handoff.
+ */
+internal suspend fun <T> withFilesCleanupOnFailure(
+    files: List<File>,
+    action: suspend (List<File>) -> T,
 ): T {
     return try {
-        action(file)
+        action(files)
     } catch (error: Throwable) {
         if (error !is kotlinx.coroutines.CancellationException) {
-            if (!file.delete() && file.exists()) {
-                error.addSuppressed(IOException("Could not remove unadopted media import: ${file.absolutePath}"))
+            files.forEach { file ->
+                if (!file.delete() && file.exists()) {
+                    error.addSuppressed(IOException("Could not remove unadopted media import: ${file.absolutePath}"))
+                }
             }
         }
         throw error

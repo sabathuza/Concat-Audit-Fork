@@ -2709,3 +2709,17 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 - Retain a possible defense-in-depth improvement only if future transports expose batch import to less-trusted callers. Any such policy must account for desktop/MCP workflows and existing support for large media.
 - This correction supersedes the prior checkpoint wording that described the native byte-ceiling omission as a trust-boundary gap without first establishing an external caller.
 - No production code changed. No tests/build/runtime tests were run.
+
+
+## Follow-up — JSON-RPC authentication line-cap boundary (2026-12-25 WIB)
+
+- Reviewed `src/crates/concat-server/src/json.rs`, especially `first_line()`, `MAX_AUTH_LINE`, `MAX_PENDING`, and `AUTH_TIMEOUT`.
+- Found a boundary-check ordering defect: `first_line()` searched for and returned a newline-terminated nonblank line before checking the remaining buffer length against `MAX_AUTH_LINE`. A line that crossed the cap in the same read that delivered its newline could therefore be accepted by the authentication parser.
+- Important impact refinement: the read buffer is fixed at 512 bytes. If an oversized line arrives without its newline in that final chunk, the next loop checks the buffer and drops it. Thus this is a **bounded authentication-line cap bypass of at most one 512-byte read chunk**, not an unbounded-buffer or demonstrated memory-exhaustion vulnerability. No OOM or service crash was reproduced.
+- The authentication line is read before the token is verified. The configured 5-second whole-handshake deadline and 32 pending-connection cap remain in force. The defect affects the optional JSON-RPC server transport, not the Android in-process UniFFI bridge.
+- Patch applied in `src/crates/concat-server/src/json.rs`: check the newline position against `MAX_AUTH_LINE` before splitting/returning the completed line. Added regression test `an_auth_line_over_the_cap_is_dropped_even_when_terminated`, which sends a valid auth JSON object with padding beyond the cap and expects the connection to close.
+- Patch commits:
+  - `58c79a7d163614e040745bcda7251e7f78e21b6f` — initial source fix and regression test.
+  - `c6e3ded3595a77d86e6516a37ff7d6e45cce6bc8` — corrected test newline to send a real line terminator.
+- Verification: GitHub commit metadata/diff was fetched for both commits. The source now writes an actual newline in the test. **The Rust test has not been executed**, and no build/fmt/clippy result is claimed.
+- Classification: **LOW-SEVERITY INPUT-LIMIT ENFORCEMENT BUG; FIXED IN SOURCE, NOT TEST-VERIFIED**. This is not evidence of arbitrary unauthenticated code execution or a confirmed major DoS.

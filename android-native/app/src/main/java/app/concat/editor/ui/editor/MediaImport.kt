@@ -6,6 +6,7 @@ package app.concat.editor.ui.editor
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import app.concat.editor.api.ApiException
 
 /** Maximum size of one picked source file copied into private app storage (1 GiB). */
 internal const val MAX_PICKED_FILE_BYTES: Long = 1L shl 30
@@ -82,9 +83,10 @@ internal suspend fun <T> withFileCleanupOnFailure(
 ): T = withFilesCleanupOnFailure(listOf(file)) { action(file) }
 
 /**
- * Cleans every newly-copied file after a definitive batch rejection.
- * Cancellation is ambiguous because the native transaction may already
- * have committed before the coroutine loses its dispatcher handoff.
+ * Cleans copied files only after an explicit API rejection. Cancellation,
+ * transport failures, and response-decoding failures are ambiguous because
+ * the native transaction may already have committed before the caller lost
+ * its result; preserve the source files in those cases.
  */
 internal suspend fun <T> withFilesCleanupOnFailure(
     files: List<File>,
@@ -93,7 +95,7 @@ internal suspend fun <T> withFilesCleanupOnFailure(
     return try {
         action(files)
     } catch (error: Throwable) {
-        if (error !is kotlinx.coroutines.CancellationException) {
+        if (error is ApiException) {
             files.forEach { file ->
                 if (!file.delete() && file.exists()) {
                     error.addSuppressed(IOException("Could not remove unadopted media import: ${file.absolutePath}"))

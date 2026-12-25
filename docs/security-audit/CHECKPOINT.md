@@ -2192,3 +2192,31 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 5. Windows: retain the benign loopback-only FFmpeg playlist test; no private-network or third-party probing.
 
 - Status remains ongoing. No new confirmed remote exploit or malware finding was established in this pass.
+
+
+## Follow-up — Android media-copy resource-bound review (2026-12-25 WIB)
+
+### Confirmed source behavior
+- Re-fetched `MediaImport.kt` (blob `a6b0320ab1dee908befc832c1743cdf4a21d49e4`). `copyToMediaDirectory()` uses a fixed 1 MiB buffer, streams until EOF, and creates a unique temp file under app-private `filesDir/media`. The fixed buffer bounds working memory for this loop, but there is no maximum byte count, cumulative batch byte count, import count cap, or disk-space reservation/check.
+- `EditorViewModel.copyIn()` obtains the provider stream via `ContentResolver.openInputStream(uri)`, then copies it on `Dispatchers.IO` with coroutine cancellation checks between reads. A provider that blocks inside `read()` may delay cancellation until the read returns; no explicit timeout is present.
+- Re-fetched `MediaImportTest.kt` (blob `a7041a498ac6d6679f6df0b1ffadfc3860da1f7f`). Tests verify cleanup for stream failure, close failure, cancellation between reads, failed/cancelled adoption, successful adoption retention, and duplicate display names. There are no tests for maximum size, cumulative limits, storage exhaustion, blocking providers, or excessive URI counts.
+- Re-fetched app manifest (blob `d8908deca426b0fdea4bf29464be474bb3070a50`). It does not declare explicit backup policy attributes. Candidate backup configuration concern remains pending merged-manifest and device-level verification.
+
+### Security assessment
+- Resource exhaustion via unusually large or numerous user-selected media is a plausible local availability risk. Current review does not establish remote reachability: media selection is user-mediated through Android content URIs, and no externally callable import entry point was established here. Track as a hardening finding pending product policy, not a confirmed remotely exploitable vulnerability.
+- A 1 MiB buffer is not itself a memory-exhaustion flaw; the concern is unbounded persistent storage consumption and potentially long-running provider reads.
+- No safe byte/count limits were invented or applied because expected maximum video size, batch size, and supported workflow have not been specified. Avoid silently rejecting legitimate large videos.
+- The earlier partial-batch observation remains an unresolved UX/consistency question; successful earlier imports may be intentional and must not be rolled back without tracing engine state and user-facing semantics.
+
+### Work completed / not completed
+- Source and unit-test review only. No application code modified; no tests/builds/emulator/device backup or Windows runtime tests executed.
+- Branch `security/android-import-size-limit` appeared in branch discovery, but the guessed source path did not resolve at that ref; no assumptions made about its contents and no branch changes performed.
+
+### Next queue
+1. Inspect exact contents of `security/android-import-size-limit` by resolving its head commit/tree before reusing any work.
+2. Decide product-safe import limits (per file, per batch, count) based on supported real-world editing workflow; implement streaming byte enforcement and deterministic cleanup tests after approval/grounding.
+3. Add a bounded/cancellable strategy for pathological content-provider reads where Android APIs permit it; test cancellation and disk-full cases.
+4. Resolve Android backup policy using merged release manifest and controlled backup/restore test before changing rules.
+5. Trace engine import and project deletion lifecycle for retained media cleanup.
+
+- Audit remains ongoing. No confirmed remote exploit was found in this pass.

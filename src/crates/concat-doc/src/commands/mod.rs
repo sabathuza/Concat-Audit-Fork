@@ -1265,7 +1265,7 @@ impl Ed<'_> {
                 if *overlay {
                     let sequence = self.showing()?;
                     for id in ids {
-                        let lane = self.new_lane(sequence, Stack::Top)?;
+                        let lane = self.new_lane(sequence, place::Stack::Top)?;
                         let clip = self.add_clip(id, lane, *start, false)?;
                         self.created_item(clip);
                     }

@@ -2310,3 +2310,12 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 - Re-fetched the updated Kotlin source from security/android-import-size-limit and inspected the exact commit diff. Commit: https://github.com/sabathuza/Concat-Audit-Fork/commit/16a90684b02267c426e0438d1b344d479f78f273.
 - Validation: source/diff review only. No Kotlin/Gradle test or Android build was executed; no CI run exists for this commit. Existing helper tests cover exact and exceeded streaming byte limits, but the ViewModel-to-helper aggregate budget path remains untested at runtime.
 - PR #8 remains open and unmerged. Android/Windows scope unchanged. Do not merge until CI and runtime checks are available.
+
+
+## Final source review — overlay lane compile correction — 2026-12-25 WIB
+
+- A manual compile-oriented review of the new document command found one definite Rust name-resolution error: the overlay branch used Stack::Top without importing Stack into this module. The existing code qualifies the same enum as place::Stack elsewhere.
+- Corrected the new lane call to place::Stack::Top. Exact updated source was re-fetched and the commit diff confirms the one-token qualification fix.
+- Fix commit: https://github.com/sabathuza/Concat-Audit-Fork/commit/d26e587b04b09498a53be1a1c6c2086a4cde5a15.
+- Combined with the preceding aggregate-quota streaming fix (16a90684b02267c426e0438d1b344d479f78f273), this is source review only. Rust formatting, cargo check/test/clippy, Kotlin/Gradle test/build, and device runtime tests remain unexecuted.
+- GitHub Actions returned no pull_request workflow run for the fix commit. Do not claim CI passed. PR #8 remains open and unmerged.

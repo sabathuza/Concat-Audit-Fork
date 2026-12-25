@@ -45,7 +45,7 @@ use base64::Engine as _;
 use concat_core::Halt;
 use concat_doc::commands::Command as DocCommand;
 use concat_doc::model::{self as dm, ItemId, Model};
-use concat_doc::{AnyId, Document};
+use concat_doc::{AnyId, Document, Tick};
 use concat_effects::Catalogue;
 use concat_effects::manifest::Kind;
 use concat_export::{ExportClip, ExportRequest};
@@ -59,7 +59,7 @@ use concat_host::{ProjectInfo, Session, Titles, lock, media, projects};
 pub use wire::{Command, VideoSettings};
 
 pub use message::{
-    API_VERSION, ApiError, CaptionEditOp, CaptionInfo, CaptionLayoutChange, CaptionLayoutInfo,
+    API_VERSION, ApiError, CaptionEditOp, CaptionInfo, CaptionLayoutChange, CaptionLayoutInfo, MediaImportPlacement,
     CaptionSegment, CaptionStyleInfo, CaptionWord, CaptionWordInfo, CaptionsEdited, ClipBounds,
     Dirs, Done, EditorView, ErrorCode, Event, ExportSpec, Fill, JobState, JobStatus, ModelInfo,
     ModelsInfo, PackageInfo, ParamInfo, PeaksInfo, Picture, Reply, Request, Response, SettingsView,
@@ -527,6 +527,9 @@ impl Api {
                 Ok(Reply::Media(media::probe(&path).map_err(ApiError::failed)?))
             }
             Request::MediaImport { path, file } => view(self.import(&path, &file)?),
+            Request::MediaImportBatch { path, files, start, placement } => {
+                view(self.import_batch(&path, &files, start, placement)?)
+            }
             Request::CatalogueList { kind } => Ok(Reply::Packages(catalogue(kind.as_deref())?)),
             Request::TemplateList => Ok(Reply::Templates(templates::list(&self.dirs.config))),
             Request::ShapesList => Ok(Reply::Shapes(shape_cards())),
@@ -862,6 +865,48 @@ impl Api {
     pub fn import(&mut self, path: &str, file: &str) -> Result<EditorView, ApiError> {
         let media = media::probe(file).map_err(ApiError::failed)?.to_new_media();
         self.apply_doc(path, DocCommand::AddMedia { media })
+    }
+
+    /// Probes every picked file before making one document transaction
+    /// that adds the media and places all resulting clips.
+    pub fn import_batch(
+        &mut self,
+        path: &str,
+        files: &[String],
+        start: f64,
+        placement: MediaImportPlacement,
+    ) -> Result<EditorView, ApiError> {
+        const MAX_FILES: usize = 50;
+        if files.is_empty() {
+            return Err(ApiError::invalid("Choose at least one file to import."));
+        }
+        if files.len() > MAX_FILES {
+            return Err(ApiError::invalid(format!(
+                "A media import batch may contain at most {MAX_FILES} files."
+            )));
+        }
+        let start = Tick::from_display_seconds(start)
+            .ok_or_else(|| ApiError::invalid("The import start time is not a finite, valid time."))?;
+        // Probe the complete batch before touching the open document. A
+        // failure at any index therefore cannot leave earlier media added.
+        let probed = files
+            .iter()
+            .map(|file| {
+                media::probe(file)
+                    .map_err(ApiError::failed)?
+                    .to_new_media()
+                    .doc()
+                    .map_err(ApiError::invalid)
+            })
+            .collect::<Result<Vec<_>, ApiError>>()?;
+        self.apply_doc(
+            path,
+            DocCommand::ImportMediaAndPlace {
+                media: probed,
+                start,
+                overlay: placement == MediaImportPlacement::Overlay,
+            },
+        )
     }
 
     /// [`Request::TemplateInstantiate`].

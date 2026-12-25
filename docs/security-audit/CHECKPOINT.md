@@ -2588,3 +2588,34 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 - It does not prove every imported format can trigger nested access: actual demuxer detection, protocol registration in each platform's FFmpeg binary, file-extension/MIME routing, and demuxer-specific nested-resource behavior still need runtime verification.
 - Refined candidate MEDIA-FFMPEG-NESTED-INPUT-PROTOCOL-001 remains **UNVERIFIED NESTED-INPUT RESOURCE-ACCESS HARDENING GAP; NOT A CONFIRMED SSRF OR ARBITRARY-FILE-READ VULNERABILITY**.
 - No production change. No build, tests, or packaged-binary runtime test performed.
+
+
+
+## Follow-up — SVG allocation paths and FFmpeg 8.1.4 probe defaults (2026-12-25 WIB)
+
+### SVG / SVGZ — exact upstream implementation rechecked
+- Re-read Concat's current `src/crates/concat-media/src/svg.rs` and the exact upstream resvg/usvg v0.48.1 source used by the declared `resvg = "0.48"` dependency.
+- Top-level SVG path: `readable()` calls `std::fs::read(path)` after metadata/cache checks, then `Tree::from_data()`. No source-byte ceiling is applied before the full allocation.
+- SVGZ path: usvg v0.48.1's `decompress_svgz()` constructs a `GzDecoder` and calls `read_to_end()` into an expanding `Vec`; there is no decompressed-output ceiling in that function.
+- Referenced image path: upstream default string resolver calls `std::fs::read(&path)` before classifying the image. Concat wraps this resolver with canonical path confinement, but does not bound bytes read for an allowed sibling image.
+- Data URI path: upstream `get_href_data()` calls `decode_to_vec()` before invoking Concat's resolver callback. The resolver extension point receives already-decoded bytes, so Concat's current callback cannot prevent that allocation after the fact.
+- usvg exposes custom data and string resolver callbacks, but its public data callback receives a decoded `Arc<Vec<u8>>`; a strict pre-decode limit may require a controlled parser fork/upstream API change or a pre-scan/restricted parsing layer. Do not claim the current callback alone solves the data-URI allocation.
+- usvg's default features include `svgz`; the `svgz` feature maps to flate2. Disabling that feature and performing a bounded gzip decode in Concat before calling the parser is a plausible route for top-level SVGZ, but must be checked against resvg's feature unification and nested SVG behavior before implementation.
+- The 3840px raster output cap is downstream of source read, XML parse, resource resolution and SVGZ decompression; it does not bound those earlier allocations.
+- Candidate `MEDIA-SVG-SVGZ-UNBOUNDED-INPUT-001` remains **LOCAL INPUT RESOURCE-EXHAUSTION HARDENING GAP; NOT REPRODUCED**. No crafted expansion, OOM, crash, or hang was tested.
+- No arbitrary threshold or production patch selected because the repository has no representative SVG/SVGZ design corpus. Proposed design remains: bounded actual source reads, bounded gzip output, bounded sibling-resource reads, and a pre-decode data-URI ceiling where technically enforceable; preserve supported sibling images and common design-tool files.
+
+### FFmpeg 8.1.4 probing defaults — source-verified, not runtime measured
+- Exact Android build recipe pins FFmpeg 8.1.4 and does not pass `--disable-protocols` or a selective protocol allowlist. It also does not add per-input FFmpeg options in the reviewed build recipe.
+- Exact FFmpeg 8.1.4 `libavformat/options_table.h` declares generic `probesize` default as 5,000,000 bytes and `max_analyze_duration` default as 0 (heuristic).
+- Exact FFmpeg 8.1.4 `libavformat/demux.c` resolves the zero analyze-duration value to 5 seconds for most formats, with larger special cases for FLV (90 seconds per stream) and MPEG/MPEG-TS (7 seconds); subtitle analysis is 30 seconds.
+- These are useful default probe bounds, but they are not a global import deadline, a hard total-I/O cap across every demuxer, or a bound on all later decode/mix work. They do not replace a per-input protocol policy or a bounded batch-import policy.
+- FFmpeg's public `AVFormatContext` documentation says `max_streams` is a caller-set decoding limit. This review did not yet verify the initialized default value used by the exact shipped Android/Windows binaries, so no numeric stream-count limit is asserted here.
+- No explicit `probesize`, `analyzeduration`, `max_streams`, interrupt callback, or protocol whitelist is passed at Concat's reviewed `ffmpeg::format::input()` call sites.
+- Android configuration is source-verified; the actual registered protocol/demuxer list in the packaged app binary remains unknown. Windows uses a pinned BtbN FFmpeg 8.1.3-9 LGPL archive, but the repository does not include its exact configure log/protocol list. Do not extrapolate Android build facts to Windows.
+- Candidate `MEDIA-FFMPEG-NESTED-INPUT-PROTOCOL-001` remains **UNVERIFIED NESTED-INPUT RESOURCE-ACCESS HARDENING GAP; NOT A CONFIRMED SSRF OR ARBITRARY-FILE-READ VULNERABILITY**. No loopback fixture or packaged-binary test has been run.
+
+### Validation and state
+- Source-only review of Concat's PR branch, upstream usvg v0.48.1, and FFmpeg n8.1.4 source.
+- No production code changed. No Rust/Android/Windows build or test was executed. No packaged binary protocol enumeration, loopback test, or resource-exhaustion reproduction was performed.
+- PR #8 remains open and unmerged at the previously verified commit until this checkpoint update is committed; re-fetch PR head and CI state after the write.

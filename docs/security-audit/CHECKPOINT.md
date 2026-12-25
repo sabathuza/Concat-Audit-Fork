@@ -2697,3 +2697,15 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 - The Rust API still independently enforces a non-empty batch and a maximum of 50 paths, validates the start time and open session, probes all paths before document mutation, and commits media/placement atomically.
 - Android unit tests cover the streaming helper's exact byte boundary and rejection cleanup, plus failure/cancellation cleanup. They do not directly exercise the ViewModel's multi-file running-total propagation across multiple content URIs. This is a **test-coverage gap**, not evidence that the arithmetic/limit is bypassable: source review shows the remaining allowance is passed to each next stream copy.
 - No patch was made. No exploit or quota bypass was reproduced. No build or test suite was executed in this pass.
+
+
+## Correction — Android native API exposure and batch quota assessment (2026-12-25 WIB)
+
+- Follow-up inspection traced the Android bridge from `NativeEngineBridge.kt` to `src/crates/concat-mobile/src/api.rs`.
+- `EditorApi.call(String)` parses a JSON request and dispatches it to the shared API. The Kotlin bridge constructs this object inside the app process and stores it as a private implementation detail of `NativeEngineBridge`.
+- The inspected Android manifest/bridge paths do not expose this API through an exported Android service, ContentProvider, receiver, Binder interface, or network listener. The JNI functions in `concat-mobile/src/jni.rs` are limited to initialization and native-window acquisition; they do not expose arbitrary API dispatch to other apps.
+- The shared `concat-api` is also used by desktop transports. The optional authenticated JSON-RPC server can dispatch typed API requests, but it is a separate configured transport; the Android app's in-process UniFFI bridge is not that server. The MCP tool catalogue exposes `media_import`, not a dedicated `media_import_batch` tool.
+- Revised assessment: the absence of a second byte ceiling in `Api::import_batch` is **NOT A CONFIRMED ANDROID SECURITY FINDING** on the reviewed call graph. The 4 GiB aggregate ceiling is enforced in the Android picker copy path before the request reaches the in-process native API. A caller able to execute arbitrary code inside the app process is outside the demonstrated external attack surface here.
+- Retain a possible defense-in-depth improvement only if future transports expose batch import to less-trusted callers. Any such policy must account for desktop/MCP workflows and existing support for large media.
+- This correction supersedes the prior checkpoint wording that described the native byte-ceiling omission as a trust-boundary gap without first establishing an external caller.
+- No production code changed. No tests/build/runtime tests were run.

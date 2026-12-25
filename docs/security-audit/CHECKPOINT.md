@@ -2370,3 +2370,26 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 - Confirmed media probing in `src/crates/concat-host/src/media.rs` delegates directly to `concat_media::probe(path)`; this does not add a protocol policy.
 - No production source was changed. No Windows binary was downloaded or inspected, and no Android/Windows runtime/network test was run. No vulnerability reproduction is claimed.
 - Next: map every picker and drag/drop import callsite, inspect the exact pinned BtbN archive's FFmpeg configuration/protocols/demuxers, and test with harmless local HTTP and secondary-file fixtures before deciding on a protocol allowlist.
+
+## Follow-up — Windows import entry-point and drag-and-drop resource-boundary review (2026-12-25 WIB)
+
+### Scope and evidence
+- Reviewed `src/crates/concat/src/lib.rs`, `src/crates/concat/src/host.rs`, `src/crates/concat/src/platform.rs`, and `src/crates/concat/src/panes/media_bin.rs` on `security/android-import-size-limit`.
+- Editor Media Bin's `on_import_media` calls `host::pick_files_then` with `IMPORT_MEDIA_EXTENSIONS`, then forwards returned paths to `MediaMsg::Import`.
+- The File menu's `import` action calls the same `pick_files_then` helper with `filter: None`; therefore this entry point does not constrain the selected file extensions in the native dialog.
+- Windows native `platform::pick_files` applies `rfd::FileDialog::add_filter` only when a filter is provided. This is a user-interface convenience, not a security boundary.
+- Windows drag-and-drop is handled by winit `WindowEvent::DroppedFile`; each path is appended to `DropHandler.pending`, and `about_to_wait` drains the entire vector to the application callback. There is no count cap at this event-collection boundary.
+- The application callback in `lib.rs` routes dropped media paths to `MediaMsg::Import` (or the launch-screen start flow). The media-bin import handler probes each supplied path and gathers results before applying successful imports. The picker and drop paths therefore converge on the same media probe path.
+- The desktop media-bin handler does not show a maximum path count, aggregate-byte budget, or per-probe deadline. Android's recently added 50-file / 4-GiB streaming limits do not protect the Windows desktop entry points.
+
+### Assessment
+- Finding candidate: `WINDOWS-MEDIA-IMPORT-RESOURCE-001`.
+- Classification: **LOCAL USER-INTERACTION RESOURCE-EXHAUSTION HARDENING GAP; NOT A REPRODUCED VULNERABILITY**.
+- Evidence supports an unbounded number of dropped paths being accumulated and handed to a worker for probing. A large drag/drop batch or a large multi-select batch can therefore consume memory, I/O, CPU, and FFmpeg parser resources. No hang, crash, memory exhaustion, or denial-of-service reproduction was performed.
+- The unfiltered File menu route means arbitrary local files can reach FFmpeg probing through an ordinary user action; extension filtering on the Media Bin dialog cannot be relied upon as a security control.
+- No production patch was made. A safe fix should enforce limits at the shared import boundary so it covers Media Bin picker, File menu picker, and drag-and-drop together; include a maximum file count, aggregate byte budget, bounded probe concurrency/deadline, clear rejection feedback, and cleanup semantics. The exact compatible Windows limits should be tested before choosing values.
+- Existing FFmpeg network-resource candidate remains separate: this review establishes import reachability and missing app-level batch bounds, not that an imported playlist causes outbound network access.
+
+### Validation and next work
+- Source review only. No Windows build/test, runtime drag/drop test, stress test, or FFmpeg controlled-listener test was run.
+- Next: trace `MediaMsg::Import` worker lifecycle and cancellation; identify the narrowest shared host boundary to enforce count/size/probe limits without breaking legitimate multi-file workflows; inspect the exact Windows FFmpeg DLL configuration or perform a benign loopback-listener test only with a controlled local endpoint.

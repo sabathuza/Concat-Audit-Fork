@@ -2330,3 +2330,30 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 - Reviewed .github/workflows/ci.yml: pull requests are configured to trigger CI; engine jobs include Linux and Windows 2022/2025 coverage. The workflow does not build/test the Android Gradle app. The Windows symlink-escape test is present under cfg(windows) and is intended to run on the Windows engine job, but no successful run for this PR head has been observed.
 - No further definite source-level defect was confirmed in this pass. This is not a build/test result: Rust formatting, Cargo tests/clippy, Windows tests, Android Gradle tests/build, and device runtime tests remain unexecuted.
 - PR #8 remains open and unmerged. Do not merge based on source review alone.
+
+
+
+## FFmpeg nested-input and network-protocol audit — 2026-12-25 WIB
+
+- Scope: Android and Windows media-import/probe/decode paths. This pass was source review plus comparison with FFmpeg's official protocol/format documentation; no malicious media sample was executed.
+- Confirmed direct FFmpeg input-opening call sites:
+  - `src/crates/concat-media/src/probe.rs`: `probe()` calls `ffmpeg::format::input(&drawn)`.
+  - `src/crates/concat-media/src/decode.rs`: `Decoder::open()` calls `ffmpeg::format::input(path)`.
+  - `src/crates/concat-media/src/audio.rs`: audio mix opens clip paths through `ffmpeg::format::input(path)`; mux opens its video/audio inputs the same way.
+  - The reviewed call sites do not pass an explicit FFmpeg input dictionary/options containing `protocol_whitelist`, and the source reviewed does not install a custom AVIO layer or per-input protocol restriction.
+- Android FFmpeg build configuration: `src/scripts/ffmpeg-mobile.sh` builds FFmpeg 8.1.4. Its configure arguments disable several libraries/devices and optional codecs, but do not include `--disable-network`, `--disable-protocols`, or a selective protocol allowlist. The script also does not disable the default demuxer set.
+- FFmpeg's official protocol documentation says supported protocols are enabled by default unless disabled at configure time, and describes `protocol_whitelist` as the input control for allowed protocols. Official formats documentation describes HLS and concat demuxers; the concat demuxer reads a text list of referenced files. Sources reviewed: https://www.ffmpeg.org/ffmpeg-protocols.html and https://www.ffmpeg.org/ffmpeg-all.html.
+- Android import reachability nuance:
+  - Visual media selection uses `PickMultipleVisualMedia` with image/video types.
+  - Audio import uses `OpenMultipleDocuments()` launched with MIME filter `audio/*`.
+  - This means not every arbitrary playlist/container extension is necessarily selectable through the normal Android UI. Some audio playlist MIME types may still match `audio/*`; actual provider behavior and end-to-end HLS/playlist reachability have not been tested.
+  - Android app manifest INTERNET permission was recorded in the earlier manifest audit. If a supported imported playlist reaches FFmpeg's HLS/network-capable demuxers, the process has the permission needed for outbound connections.
+- Windows import path: `src/crates/concat/src/panes/media_bin.rs` receives selected filesystem paths and probes them with `media::probe`; successful probe results are batched into the document. The picker/filter implementation and the exact Windows FFmpeg distribution's enabled protocol/demuxer set were not established in this pass.
+- Security significance: this is a confirmed missing defense-in-depth control at the FFmpeg input boundary and a plausible nested-resource/network access attack surface. It is **not yet recorded as a reproduced SSRF or arbitrary-file-read vulnerability**: actual input reachability, protocol registration in the shipped binaries, and nested-resource behavior still require controlled tests on Android and Windows.
+- No production code was changed. Do not add a blanket protocol allowlist until the normal local media formats and nested local-file requirements are enumerated; an over-broad restriction could break legitimate imports.
+- Next verification:
+  1. Identify exact Windows picker filters and Android MIME-provider behavior for playlist formats.
+  2. Inspect the actual Android and Windows linked FFmpeg builds (protocols/demuxers registered).
+  3. In an isolated test harness, use a harmless loopback HTTP endpoint and crafted playlist fixtures to verify whether probe/decode causes nested requests; test local secondary-file references separately.
+  4. If confirmed, enforce an input protocol policy consistently at every FFmpeg open path and add regression tests that prove local media still works while network and out-of-root nested references are denied.
+- Validation status: source inspection only. No Android/Windows runtime test, network trace, build, or CI result was obtained. PR #8 remains open and unmerged; this checkpoint is not a security certification.

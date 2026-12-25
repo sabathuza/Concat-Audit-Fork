@@ -781,7 +781,7 @@ mod tests {
         assert!(line.len() > MAX_AUTH_LINE);
         oversized
             .writer
-            .write_all(format!("{line}\\n").as_bytes())
+            .write_all(format!("{line}\n").as_bytes())
             .expect("writes oversized auth line");
         assert!(oversized.closed(), "oversized auth line is rejected");
         server.stop();

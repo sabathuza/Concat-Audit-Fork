@@ -2300,3 +2300,13 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 - Latest verified code head before this checkpoint append: `7bb92076668901dc2e27542c57e8ec2ae2bca66e`.
 - GitHub reports the CI workflow is active, but the repository has zero Actions runs for the PR event and no run for the latest head. Tests and builds remain unexecuted; no pass is claimed.
 - PR #8 remains open and unmerged. A direct GitHub PR metadata read after the previous batch showed `mergeable=true` / `mergeable_state=clean`; recheck after this append for the current state.
+
+
+## Android aggregate import quota — enforced while streaming — 2026-12-25 WIB
+
+- Re-reviewed the newly-added 4 GiB Android batch limit and found that the first implementation checked aggregate size only after each selected file had been fully copied. This meant a batch at its remaining quota could temporarily write up to one additional per-file allowance (up to 1 GiB) before rejecting and cleaning the batch.
+- Fixed EditorViewModel.withPickedFiles: before copying each URI, it computes the remaining batch allowance and passes min(1 GiB per-file cap, remaining batch bytes) into copyIn.
+- Extended copyIn to forward the selected maximum into copyToMediaDirectory, whose streaming loop rejects the first chunk that would exceed the limit and removes that partial target. The batch now cannot write more than 4 GiB in aggregate (apart from the bounded in-memory read buffer), while retaining the 1 GiB per-file ceiling.
+- Re-fetched the updated Kotlin source from security/android-import-size-limit and inspected the exact commit diff. Commit: https://github.com/sabathuza/Concat-Audit-Fork/commit/16a90684b02267c426e0438d1b344d479f78f273.
+- Validation: source/diff review only. No Kotlin/Gradle test or Android build was executed; no CI run exists for this commit. Existing helper tests cover exact and exceeded streaming byte limits, but the ViewModel-to-helper aggregate budget path remains untested at runtime.
+- PR #8 remains open and unmerged. Android/Windows scope unchanged. Do not merge until CI and runtime checks are available.

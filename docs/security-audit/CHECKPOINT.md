@@ -2515,3 +2515,30 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 - Documentation-only checkpoint; no production code changed.
 - No Android Gradle tests/build, device/provider integration test, or runtime test executed.
 - The existing tests cover stream byte boundaries and cleanup behavior, but this pass did not execute them.
+
+
+## Follow-up — nested SVG recursion and embedded-resource allocation review (2026-12-25 WIB)
+
+### Nested SVG reference recursion
+- Reviewed the exact PR-branch implementation in `src/crates/concat-media/src/svg.rs` and upstream resvg/usvg v0.48.1 at its release tag.
+- Concat's custom `resolve_string` resolver canonicalizes external image paths and rejects paths outside the SVG's containing directory. This is an important path-confinement control, but it does not track already-parsed SVG files or impose a nested-SVG depth limit.
+- Upstream usvg v0.48.1's default string resolver reads a referenced image file completely with `std::fs::read`. When the detected image format is SVG/SVGZ, it calls `load_sub_svg()`; that calls `Tree::from_data_nested()`, which parses nested image references with a resolver that forwards data-URI resolution and ignores external-file references only inside that nested tree. For a nested SVG's own sibling reference, the outer configured resolver remains the one used while parsing the nested tree.
+- The reviewed path therefore permits same-directory SVG files to refer to one another recursively (for example, A.svg includes B.svg and B.svg includes A.svg). No cycle/visited-set or explicit nesting-depth guard was identified in the reviewed Concat resolver or upstream parser path. This can plausibly cause unbounded recursive parsing/stack exhaustion, but no reproducer was run; do not call this a confirmed crash or exploitable vulnerability yet.
+- Candidate: `MEDIA-SVG-NESTED-RECURSION-001` — **LOCAL INPUT PARSER-RESOURCE-EXHAUSTION HARDENING GAP; NOT REPRODUCED**.
+- Separate related boundary: sibling raster references are loaded as full byte vectors by the upstream default resolver, and data URIs are decoded fully before image-kind resolution. Concat currently has no independent byte ceiling for those referenced resources or decoded data URI payloads. This is source-confirmed unbounded allocation behavior, not a demonstrated OOM.
+- SVGZ remains separately covered by `MEDIA-SVG-SVGZ-UNBOUNDED-INPUT-001`: full source read plus upstream gzip `read_to_end()` without an output limit.
+
+### Mitigation direction (not implemented)
+- Add a bounded, cycle-aware resolver for external SVG image references. Track canonical paths along the active parse chain (not a global visited set that would incorrectly reject legitimate reuse) and enforce a conservative maximum nesting depth; reject only the cyclic/depth-exceeding reference while preserving the parent SVG.
+- Enforce byte limits while actually reading referenced raster/SVG resources, not only via metadata checks. Apply a separate decoded-size ceiling to data URI payloads and a decompressed-output ceiling to SVGZ.
+- Preserve legitimate sibling-image references and common design-tool output. The repository has no representative SVG/SVGZ corpus, so do not choose arbitrary thresholds or change production behavior until sample compatibility is checked.
+- Add regression fixtures for direct self-reference, two-file cycles, an allowed shallow nested SVG, repeated non-cyclic reuse, oversized raster references, oversized data URI payloads, and SVGZ expansion. Include platform-independent tests where possible.
+
+### Windows import worker lifecycle follow-up
+- Reconfirmed that the Windows/shared desktop import handler submits one project-scoped I/O job and probes the supplied paths sequentially. Project-epoch ownership prevents stale result delivery and queued jobs for a closed project are cancelled by the scheduler; however, the running closure does not check cancellation between individual files.
+- Scheduler queue bounds limit the number of queued jobs, not the number of paths or total bytes inside one import job. This remains a separate batch-resource hardening gap; no runtime exhaustion was reproduced.
+
+### Validation and state
+- Source review only. No SVG cycle fixture was executed, no stack/OOM behavior was reproduced, and no builds or tests were run.
+- No production code changed in this pass; this entry records a candidate and a bounded mitigation design only.
+- PR #8 remains open and unmerged at the previously verified head. No CI result is inferred from this documentation update.

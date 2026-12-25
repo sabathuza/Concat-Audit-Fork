@@ -784,10 +784,11 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
                 val file = withContext(Dispatchers.IO) {
                     copyIn(uri).also { copied += it }
                 }
-                totalBytes = Math.addExact(totalBytes, file.length())
-                if (totalBytes > MAX_PICKED_BATCH_BYTES) {
+                val fileBytes = file.length()
+                if (fileBytes > MAX_PICKED_BATCH_BYTES - totalBytes) {
                     throw IOException("The selected media batch exceeds the ${MAX_PICKED_BATCH_BYTES}-byte import limit.")
                 }
+                totalBytes += fileBytes
                 currentCoroutineContext().ensureActive()
             }
             return withFilesCleanupOnFailure(copied) { files ->

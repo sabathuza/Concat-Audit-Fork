@@ -2332,3 +2332,33 @@ No application source code was modified in this session. Only this audit checkpo
 3. Trace Windows app call sites and defaults for local server binding; verify Windows config-folder ACLs and discovery token handling.
 4. Run Windows tests for root confinement, junction/symlink escape, drive/UNC path handling, SVG canonicalization, and server shutdown.
 5. Reconcile PR #8 against the latest main without merging its divergent history; run Android and Rust CI after selective integration.
+
+## Follow-up — Android imported-media lifecycle and Windows path-resolution review (2026-12-25 WIB)
+
+### Imported-media ownership and deletion lifecycle
+- Re-fetched Android `ConcatApplication.kt` (blob `9d6c2fdc47ec40041d6054243407a29fdf63bad9`): projects are created under `getExternalFilesDir(null)/Concat` (fallback `filesDir/Concat`); picked originals are copied under the separate app-private `filesDir/media`.
+- Re-fetched Android `MediaImport.kt` (blob `a6b0320ab1dee908befc832c1743cdf4a21d49e4`): every picker copy is a unique `picked-*` temporary-named file in `mediaDir`. Partial copies are deleted on copy/close/cancellation failure. The helper intentionally keeps successful copies.
+- Re-fetched `EditorViewModel.kt` (blob `559c52aa8bd12190a103df377f16137e287f3502`): `withPickedFile()` removes a copy only if the action fails before successful adoption; successful `api.import()` keeps the file. Subtitle imports explicitly delete their temporary copy after captions are processed. No project-delete or editor-disposal cleanup of adopted media files was found in the reviewed call paths.
+- Re-fetched native `src/crates/concat-api/src/lib.rs` (blob `07a1df86832ade4171b9a48901f7412b29f9e865`): `Api::import()` probes the file and adds its path/metadata to the document; it does not copy or take ownership of the file. The document's `add_media` returns an existing media entry for an identical path, otherwise stores a new record.
+- Re-fetched `src/crates/concat-doc/src/commands/project.rs` (blob `448b86b1345e2e666bd18ed011fdb769fca603fb`): `remove_media()` removes document references/metadata and dependent timeline uses, but does not delete the physical source file. Re-fetched `src/crates/concat-doc/src/commands/clips.rs` (blob `83f3ee594de6976d66ac6fed5b4873acd999a6e7`): `remove_clips()` removes timeline items and does not remove media-bin records or physical files.
+- Re-fetched Android `ProjectsScreen.kt` (blob `10c966382017dbe822c9bb97892b9b86faa5d6a3`): project deletion calls `File(project.path).deleteRecursively()`; it does not call into `filesDir/media` cleanup.
+- Assessment: **confirmed retention behavior** — successfully imported source copies are kept in app-private `filesDir/media`; deleting clips, removing a media-bin record, or deleting a project does not delete those physical copies in the reviewed paths. This can cause storage accumulation over time. It is not automatically a security vulnerability: retained media may be intentional to support project duplication, undo, and reuse across projects. Do not delete files based only on one project's deletion because the same source path can be referenced by multiple projects or duplicated projects.
+- Recommended product-safe solution: introduce an explicit app-level media library/ownership registry with reference tracking across all project manifests and active sessions; perform garbage collection only after a successful save/close and only for app-owned files with zero references. Keep imported files outside this cleanup if user-visible reuse is intended. Add tests for shared media referenced by two projects, duplicate projects, undo/redo, failed import, deletion of one project, deletion of final reference, and process interruption. Until ownership is proven, do not implement destructive cleanup.
+- Classification: **storage-retention / lifecycle hardening**, not confirmed data exposure or remote exploit.
+
+### Windows path resolution and confinement
+- Re-fetched current-main `src/crates/concat-api/src/lib.rs` (blob `07a1df86832ade4171b9a48901f7412b29f9e865`). `Api::writable()` rejects any caller path containing a `ParentDir` component, resolves the deepest existing ancestor with `canonicalize()`, appends the remaining non-existing components, then requires the result to start with one of the configured roots. `ProjectOpen` checks both caller spelling and resolved path; save re-checks at the disk-write boundary.
+- The resolver follows existing symlinks/reparse targets where the platform's `canonicalize()` supports them. However, check-then-use operations still have a possible race if a directory component can be replaced after validation and before a later write. No race or Windows junction escape was reproduced. Keep this as a Windows runtime test requirement, not a confirmed vulnerability.
+- Windows-specific test matrix still required: drive-letter casing, UNC roots, junctions/reparse points, symlink targets, missing leaf paths, roots that do not yet exist, and directory replacement between check and write. Also test that an explicitly empty roots list is treated as unrestricted only for trusted in-process owners and never accidentally used for an exposed socket.
+
+### Verification and scope
+- These are current-main source observations, not verified properties of the exact v0.2.14 APK.
+- Static source inspection only. No source code changed; no Android/Rust build, unit tests, emulator test, Windows runtime test, or destructive filesystem test was run.
+- Audit remains ongoing. No claim of full safety or remote exploit is made.
+
+### Updated next queue
+1. Decide whether Android imported files are intended as a reusable app-wide media library or per-project assets; then define safe reference/GC semantics before adding cleanup.
+2. Add regression tests for project-delete path confinement and failure reporting; use temporary fixtures only.
+3. Run Windows CI for drive/UNC/junction/symlink path confinement and race-sensitive write boundaries.
+4. Continue review of Android backup rules for the project directory separately from `filesDir/media`.
+5. Reconcile PR #8 with latest `main`; do not merge the divergent branch wholesale. Run the Android and Rust test/build matrix after selective integration.

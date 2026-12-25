@@ -3106,6 +3106,22 @@ mod tests {
     }
 
     #[test]
+    fn refused_batch_placement_commits_neither_media_nor_clips() {
+        let before = Document::<Model>::new();
+        let command = DocCommand::ImportMediaAndPlace {
+            media: vec![
+                still("/picked/no-timeline-one.png").doc().expect("first media"),
+                still("/picked/no-timeline-two.png").doc().expect("second media"),
+            ],
+            start: Tick::ZERO,
+            overlay: false,
+        };
+        assert!(concat_doc::commands::made(&before, &command).is_err());
+        assert_eq!(before.tables().media.iter().count(), 0);
+        assert!(before.tables().items.iter().next().is_none());
+    }
+
+    #[test]
     fn batch_media_import_and_sequence_placement_are_one_undoable_edit() {
         let (mut api, scratch, _) = api();
         let path = project(&mut api, &scratch, "Batch sequence");

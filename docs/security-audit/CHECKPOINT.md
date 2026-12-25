@@ -2423,3 +2423,23 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 - Source review only. No SVG stress test, Windows runtime import, Android runtime test, memory profiling, or build/test was run.
 - These candidates remain distinct from the FFmpeg nested-resource/network candidate. No SSRF, arbitrary-file-read, or remote attacker-to-import path is established by this pass.
 - Next: inspect available test seams around `MediaMsg::Import` and SVG parsing; determine whether an existing media-size policy or user-configurable setting exists; propose measured desktop limits before changing code.
+
+## Follow-up — SVG fixture inventory and existing import-policy search (2026-12-25 WIB)
+
+### SVG compatibility evidence
+- Enumerated the tracked repository tree at the current audit head and identified all 14 tracked .svg files.
+- The tracked SVGs are application branding/assets, ranging from 16,035 to 39,695 bytes. The repository tree contains no tracked .svgz sample and no representative user-authored design-tool SVG corpus.
+- These small brand assets demonstrate that the app's own icons are not large, but they are not representative of imported customer artwork, embedded vector illustrations, or SVGs with placed images. They do not justify choosing a hard source-byte ceiling.
+- The existing SVG test module exercises rendering, cache reuse, sibling image resolution, path traversal rejection, symlink confinement, and malformed input, but does not include source-size boundary tests or a representative large SVG corpus.
+- Decision: do not add an arbitrary SVG source-size cap yet. Obtain representative user-generated SVG/SVGZ samples (including placed images) and measure compatibility before selecting a threshold. The unbounded full-file read remains a hardening candidate, not a reproduced vulnerability.
+
+### Existing desktop import-policy search
+- Searched the current repository code index for file-size/import quota patterns and reviewed the shared MediaMsg::Import path. No existing general desktop media-import count/aggregate-size policy was identified in the returned source results.
+- The current desktop handler still accepts the complete path vector, probes sequentially in one project-scoped I/O job, and collects all probe results before returning them. The worker is not an unbounded per-file parallel fan-out; its total work/result memory still scales with the supplied batch.
+- Decision: no desktop cap was added. A compatible policy needs representative professional workflows and explicit UX for rejected files; Android's 50-file/4-GiB policy is not automatically portable to desktop.
+
+### Validation / state
+- Source and repository-tree review only. No build, test, stress test, memory profile, or SVG compatibility corpus run.
+- PR #8 remains open and unmerged. No pull_request workflow run was returned for head 03839b52caa2e9fea4926f8de2dce2187d81501c.
+- No production code changed in this pass.
+- Next: inspect the scheduler's I/O queue behavior and probe cancellation/lifecycle, then review the exact Windows FFmpeg distribution configuration. Keep all resource-exhaustion items labeled as hardening gaps until reproduced.

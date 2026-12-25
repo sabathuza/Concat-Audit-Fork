@@ -2542,3 +2542,13 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 - Source review only. No SVG cycle fixture was executed, no stack/OOM behavior was reproduced, and no builds or tests were run.
 - No production code changed in this pass; this entry records a candidate and a bounded mitigation design only.
 - PR #8 remains open and unmerged at the previously verified head. No CI result is inferred from this documentation update.
+
+
+## Correction — nested SVG external-reference cycle assessment (2026-12-25 WIB)
+
+- A closer read of upstream usvg v0.48.1 `Tree::from_data_nested()` shows that it constructs nested options with `resolve_string: Box::new(|_, _| None)`. This deliberately disables external-file image references inside a nested SVG.
+- Therefore the previously described two-file external cycle (A.svg -> B.svg -> A.svg) is **not supported by the reviewed resolver path**: B.svg is parsed as a nested SVG, but its attempt to load A.svg through an external path is rejected by the nested resolver. The earlier candidate `MEDIA-SVG-NESTED-RECURSION-001` is withdrawn as an external-file cycle finding. Do not report that cycle as a vulnerability or active finding.
+- Data-URI resolution is forwarded into nested SVG parsing, so finite nested data-URI SVG payloads can still cause repeated decode/parse work proportional to their nested structure; no self-referential external-file cycle was established. The size/allocation boundary for data URIs remains a valid source-review hardening concern.
+- The confirmed source-level concerns retained from the prior section are: (1) full unbounded read of the top-level SVG/SVGZ source; (2) unbounded SVGZ decompression via upstream `read_to_end()`; (3) full-file reads for external image resources referenced by the top-level SVG; and (4) full data-URI decoding. These remain **resource-boundary hardening gaps, not reproduced vulnerabilities**.
+- Mitigation direction is narrowed accordingly: bounded source/resource reads, bounded SVGZ output, and bounded data-URI decoding. A cycle detector for external nested SVG references is not justified by the reviewed behavior. Keep tests for sibling SVG inclusion and nested data-URI size limits; do not add a cycle regression test for an unsupported external-file cycle.
+- This correction is documentation-only. No production code changed and no tests/builds were run.

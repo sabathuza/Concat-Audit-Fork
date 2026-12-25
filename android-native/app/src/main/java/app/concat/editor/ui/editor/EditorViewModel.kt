@@ -692,7 +692,7 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
         change(t(R.string.mediaPane_import)) {
             withPickedFiles(uris) { files ->
                 val start = if (audio) _ui.value.position else _ui.value.view?.pictureEnd ?: 0.0
-                api.importBatch(path, files.map(File::getAbsolutePath), start, "sequence")
+                api.importBatch(path, files.map { it.absolutePath }, start, "sequence")
             }
         }
     }

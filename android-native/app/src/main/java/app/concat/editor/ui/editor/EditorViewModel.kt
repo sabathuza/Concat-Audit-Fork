@@ -781,14 +781,11 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
         var totalBytes = 0L
         try {
             for (uri in uris) {
+                val remainingBytes = MAX_PICKED_BATCH_BYTES - totalBytes
                 val file = withContext(Dispatchers.IO) {
-                    copyIn(uri).also { copied += it }
+                    copyIn(uri, minOf(MAX_PICKED_FILE_BYTES, remainingBytes)).also { copied += it }
                 }
-                val fileBytes = file.length()
-                if (fileBytes > MAX_PICKED_BATCH_BYTES - totalBytes) {
-                    throw IOException("The selected media batch exceeds the ${MAX_PICKED_BATCH_BYTES}-byte import limit.")
-                }
-                totalBytes += fileBytes
+                totalBytes += file.length()
                 currentCoroutineContext().ensureActive()
             }
             return withFilesCleanupOnFailure(copied) { files ->
@@ -808,7 +805,7 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
         }
     }
 
-    private suspend fun copyIn(uri: Uri): File {
+    private suspend fun copyIn(uri: Uri, maxBytes: Long = MAX_PICKED_FILE_BYTES): File {
         val coroutineContext = currentCoroutineContext()
         val resolver = getApplication<Application>().contentResolver
         var name = "picked-${System.currentTimeMillis()}"
@@ -817,7 +814,13 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
         }
         // Each pick its own file: two picks of one name are two files.
         val input = resolver.openInputStream(uri) ?: throw IOException("The provider would not open $uri")
-        return copyToMediaDirectory(input, app.mediaDir, name) { coroutineContext.ensureActive() }
+        return copyToMediaDirectory(
+            input,
+            app.mediaDir,
+            name,
+            ensureActive = { coroutineContext.ensureActive() },
+            maxBytes = maxBytes,
+        )
     }
 
     // -- export --

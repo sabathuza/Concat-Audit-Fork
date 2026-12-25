@@ -327,7 +327,7 @@ pub enum Command {
         media: Vec<Media>,
         /// Where the first clip starts.
         start: Tick,
-        /// Put each file on its own first-free lane instead of end to end.
+        /// Put each file on a newly-created top lane instead of end to end.
         overlay: bool,
     },
     /// `removeMedia`: a file out of the bin, with every clip cut from it

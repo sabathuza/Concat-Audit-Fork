@@ -9,7 +9,6 @@ import java.io.InputStream
 import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -190,7 +189,7 @@ class MediaImportTest {
             } catch (expected: IOException) {
                 assertEquals("injected batch rejection", expected.message)
             }
-            assertTrue(files.none(File::exists))
+            assertTrue(files.none { it.exists() })
             assertTrue(directory.listFiles().orEmpty().isEmpty())
         } finally {
             directory.deleteRecursively()
@@ -213,8 +212,8 @@ class MediaImportTest {
             } catch (expected: kotlinx.coroutines.CancellationException) {
                 assertEquals("cancelled", expected.message)
             }
-            assertTrue(files.all(File::exists))
-            assertEquals(listOf("one", "two"), files.map(File::readText))
+            assertTrue(files.all { it.exists() })
+            assertEquals(listOf("one", "two"), files.map { it.readText() })
         } finally {
             directory.deleteRecursively()
         }

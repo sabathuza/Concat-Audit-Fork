@@ -2259,3 +2259,38 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 - This session performed remote source inspection and Git ref comparison only. No checkout, build, Gradle/Rust test, emulator/device backup test, Windows runtime test, or code modification was performed.
 - Next: review the branch's complete diff against the merge base; determine whether the branch was intended to be integrated; selectively reconcile only reviewed changes with the two commits now on main; then run Android unit tests and Rust SVG/API tests on Windows-capable CI. Inspect project deletion/media cleanup separately; the inspected `EditorViewModel.delete()` deletes a selected timeline clip, not a project folder.
 - Audit remains ongoing; no complete safety certification or new confirmed remote exploit is claimed.
+
+
+## Follow-up — PR #8 full-diff and CI-state review (2026-12-25 WIB)
+
+### Pull request state
+- Reviewed open PR #8, “Security: harden Android media imports, backup scope, and SVG paths”: https://github.com/sabathuza/Concat-Audit-Fork/pull/8
+- Current PR head at review: `5377e5b7acc54af5800587a5a4831967dc5c4b7b`; base branch `main`; merge base `29ba3eaa2e0b67db831b8f402424142250501ac2`.
+- PR reports 83 commits, 13 changed files, 1,196 additions and 44 deletions. Compared with current `main`, the remediation branch is 83 commits ahead and 3 behind (the main branch advanced with the audit checkpoint commits). GitHub reports `mergeable=false`; PR is open and unmerged. No automatic merge or cherry-pick was attempted.
+- PR has no review threads and no submitted reviews in the queried review endpoints.
+- For head commit `5377e5b7...`, GitHub Actions query for `pull_request` event returned zero runs; combined commit status returned zero statuses. This means no CI result was available through those endpoints, not that tests passed or failed.
+
+### Additional security fix discovered in the PR diff
+- `src/crates/concat-server/src/json.rs` branch blob `5af63169d90c098b1a303ed20c5d8fdb0942c48a` changes `first_line()` to reject an authentication line whose newline-terminated length exceeds `MAX_AUTH_LINE`.
+- The prior logic checked only the still-buffered bytes after searching for a newline. An oversized auth line could therefore evade the length check when the newline arrived in the same read, because the line was split off before the remaining buffer length was checked.
+- New test `an_auth_line_over_the_cap_is_dropped_even_when_terminated` exercises the terminated oversized line case.
+- Assessment: a local server resource-limit bypass/hardening gap is addressed at source level. The inspected code closes the connection; no authentication bypass or remote code execution is established. This PR file is a meaningful security fix beyond the Android import/backup/SVG changes and should be included in selective remediation review.
+- This also reinforces that the branch is not a narrowly scoped Android patch; it includes a server transport fix and a broad API/document command change. Review every changed file before integration.
+
+### Static review cautions / unresolved checks
+- Android import path now applies 1 GiB per file, 50 files per picker batch and 4 GiB aggregate during streaming. It trusts actual streamed byte counts, not provider size metadata. On successful or ambiguous native-call outcomes, copied media may intentionally remain in app-private storage; cancellation/transport ambiguity can therefore leave orphaned files until a later cleanup policy exists. This is a correctness/storage-retention tradeoff, not proof of an exploit.
+- API batch path probes all files before applying one document command. Existing tests cover rejection/no mutation and undo semantics, but no test execution is available in this session.
+- SVG resolver uses canonicalize-then-open through the default resolver. This blocks ordinary traversal and symlink escapes at the check point, but retains a theoretical TOCTOU window if an attacker can replace a path between canonicalization and file open. No race reproduction or reachable attacker-controlled writable directory has been established. Verify Windows symlink behavior and supported SVG URI/percent-encoded path compatibility on CI.
+- Backup rules exclude `filesDir/media/` but do not establish the policy for project data stored under `getExternalFilesDir(null)/Concat`; merged manifest and real backup/restore/device-transfer behavior remain unverified.
+- Project deletion remains untraced. Do not infer that deleting a timeline clip or media-bin entry deletes the project folder or cleans every copied source file.
+- The PR description itself states that formatting, Rust tests, Android Gradle tests/build, and runtime checks have not been run. Our independent CI queries also returned no pull_request runs/statuses for the current head.
+
+### Next queue
+1. Review all 13 PR files and full branch ancestry; resolve the 3-commit drift and mergeability before any selective integration.
+2. Obtain a real Windows CI run for Rust API/SVG/server tests and Android Gradle unit tests/build; record exact run IDs and results.
+3. Test SVG URI compatibility and race-resistant file opening on Windows and Android.
+4. Trace project deletion and media ownership/cleanup in the native engine and Android UI.
+5. Verify backup rules against the merged manifest and actual backup/restore behavior, including project data.
+6. Audit Windows-only local server binding, auth, filesystem-root restrictions and process lifecycle.
+
+No application source code was modified in this session. Only this audit checkpoint was updated. Audit remains ongoing; no complete safety certification or confirmed remote exploit is claimed.

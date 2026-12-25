@@ -1001,6 +1001,7 @@ impl Command {
     pub fn label(&self) -> String {
         let label = match self {
             Command::AddMedia { .. } => "Import file",
+            Command::ImportMediaAndPlace { .. } => "Import media",
             Command::RemoveMedia { .. } => "Remove file",
             Command::SetMediaPlaceholder { .. } => "Mark slot",
             Command::FillSlot { .. } => "Fill slot",

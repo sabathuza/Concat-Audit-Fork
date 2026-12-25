@@ -319,6 +319,17 @@ pub enum Command {
         /// The file.
         media: Media,
     },
+    /// Adds picked media and places every resulting clip as one transaction.
+    /// If probing happened before this command, and placement is refused,
+    /// the draft is dropped with neither media nor clips committed.
+    ImportMediaAndPlace {
+        /// The files, already probed by the host.
+        media: Vec<Media>,
+        /// Where the first clip starts.
+        start: Tick,
+        /// Put each file on its own first-free lane instead of end to end.
+        overlay: bool,
+    },
     /// `removeMedia`: a file out of the bin, with every clip cut from it
     /// on every sequence, every enhanced copy of it a clip shows, every
     /// background it is, and the cover if it is the cover. An unknown
@@ -1244,6 +1255,21 @@ impl Ed<'_> {
                 let id = self.add_media(media)?;
                 self.out.created = Some(id.any());
                 Ok(())
+            }
+            C::ImportMediaAndPlace { media, start, overlay } => {
+                let ids = media
+                    .iter()
+                    .map(|file| self.add_media(file))
+                    .collect::<Result<Vec<_>, _>>()?;
+                if *overlay {
+                    for id in ids {
+                        let clip = self.add_clip_first_free(id, *start)?;
+                        self.created_item(clip);
+                    }
+                    Ok(())
+                } else {
+                    self.add_clips_in_sequence(&ids, *start, None, false)
+                }
             }
             C::RemoveMedia { media } => self.remove_media(*media),
             C::SetMediaPlaceholder { media, placeholder } => {

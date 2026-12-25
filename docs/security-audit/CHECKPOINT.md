@@ -2552,3 +2552,25 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 - The confirmed source-level concerns retained from the prior section are: (1) full unbounded read of the top-level SVG/SVGZ source; (2) unbounded SVGZ decompression via upstream `read_to_end()`; (3) full-file reads for external image resources referenced by the top-level SVG; and (4) full data-URI decoding. These remain **resource-boundary hardening gaps, not reproduced vulnerabilities**.
 - Mitigation direction is narrowed accordingly: bounded source/resource reads, bounded SVGZ output, and bounded data-URI decoding. A cycle detector for external nested SVG references is not justified by the reviewed behavior. Keep tests for sibling SVG inclusion and nested data-URI size limits; do not add a cycle regression test for an unsupported external-file cycle.
 - This correction is documentation-only. No production code changed and no tests/builds were run.
+
+
+## Follow-up — FFmpeg imported-playlist protocol boundary (2026-12-25 WIB)
+
+### Source path and input options
+- Re-read src/crates/concat-media/src/probe.rs: probe(path) first resolves SVG through svg::readable(), then calls ffmpeg::format::input(&drawn) directly. No explicit per-input dictionary/options are supplied at this call site.
+- Re-read media decode input sites in src/crates/concat-media/src/decode.rs: the reviewed open sites likewise call ffmpeg::format::input(path) / ffmpeg::format::input(&path) without an explicit protocol whitelist at those call sites.
+- Re-read Android's exact FFmpeg build recipe src/scripts/ffmpeg-mobile.sh: it configures FFmpeg 8.1.4 with static libraries and a set of feature exclusions, but does not pass --disable-protocols, nor a selective --enable-protocol=... allowlist. FFmpeg's official protocol documentation states that supported protocols are enabled by default unless disabled at configure time, and that input protocol_whitelist is the mechanism to restrict protocols. This makes the Android build configuration a meaningful exposure candidate; exact registered protocol list in the resulting app binary has not been enumerated.
+- Windows ships the pinned BtbN FFmpeg 8.1.3-9 LGPL shared archive from scripts/ci/deps.lock. The repo does not contain its configure log or exact protocol list. Do not infer the Windows archive's registered protocols from Android's separately built FFmpeg or from FFmpeg defaults alone.
+- Windows desktop import accepts filesystem paths from drag-and-drop and has a File > Import route with no extension filter. The media probe auto-detects formats via libavformat. A local playlist/container whose contents reference other URLs or local resources is therefore a concrete input class to test. Android's visual picker and audio document picker have narrower declared MIME filters, and provider MIME behavior / playlist reachability remain unverified.
+
+### Security interpretation
+- A user-selected playlist or container can potentially cause libavformat to open nested resources if the selected demuxer supports them and the shipped build registers the necessary protocols. This could include network destinations or additional local files depending on the format and protocol set.
+- No protocol_whitelist is passed at the reviewed probe/decode open sites. No test against a real packaged Concat binary was run, no loopback listener was used, and no private-network request or arbitrary local-file read was reproduced.
+- Candidate: MEDIA-FFMPEG-NESTED-INPUT-PROTOCOL-001 — **UNVERIFIED NESTED-INPUT RESOURCE-ACCESS HARDENING GAP; NOT A CONFIRMED SSRF OR ARBITRARY-FILE-READ VULNERABILITY**.
+- This is separate from the Windows desktop batch-resource finding and the SVG byte/decompression limits.
+- Do not add a blanket file-only allowlist without checking supported local media formats and nested local references. Next validation should enumerate actual protocols/demuxers from the exact Android and Windows shipped builds, then use controlled fixtures and a loopback-only listener to determine whether importing a local playlist triggers nested network access. If the risk is confirmed, apply a narrow per-input policy that retains required local-file workflows and blocks unnecessary network protocols; test all supported playlist/container formats and normal media.
+- Also inspect FFmpeg probing limits (probesize, analyzeduration, stream count, and read timeouts) separately; no explicit hardening options were visible at the reviewed open call sites, but runtime defaults and demuxer-specific behavior have not yet been measured.
+
+### Validation and state
+- Static source review plus official FFmpeg protocol documentation. No runtime reproduction, build, or tests executed.
+- No production code changed in this pass. The candidate is recorded without asserting exploitability.

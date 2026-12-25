@@ -887,6 +887,7 @@ impl Api {
         }
         let start = Tick::from_display_seconds(start)
             .ok_or_else(|| ApiError::invalid("The import start time is not a finite, valid time."))?;
+        self.session(path)?;
         // Probe the complete batch before touching the open document. A
         // failure at any index therefore cannot leave earlier media added.
         let probed = files

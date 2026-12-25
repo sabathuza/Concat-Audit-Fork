@@ -744,8 +744,8 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
             }
             currentCoroutineContext().ensureActive()
             return withFileCleanupOnFailure(file) {
-                actionStarted = true
                 currentCoroutineContext().ensureActive()
+                actionStarted = true
                 action(file)
             }
         } catch (error: Throwable) {
@@ -791,8 +791,8 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
                 currentCoroutineContext().ensureActive()
             }
             return withFilesCleanupOnFailure(copied) { files ->
-                actionStarted = true
                 currentCoroutineContext().ensureActive()
+                actionStarted = true
                 action(files.toList())
             }
         } catch (error: Throwable) {

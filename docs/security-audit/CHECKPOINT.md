@@ -2362,3 +2362,39 @@ No application source code was modified in this session. Only this audit checkpo
 3. Run Windows CI for drive/UNC/junction/symlink path confinement and race-sensitive write boundaries.
 4. Continue review of Android backup rules for the project directory separately from `filesDir/media`.
 5. Reconcile PR #8 with latest `main`; do not merge the divergent branch wholesale. Run the Android and Rust test/build matrix after selective integration.
+
+
+
+## Additional review — 2026-12-25 (WIB): Android media sharing semantics and Windows server launch scope
+
+### Android imported-media ownership — refined assessment
+- Files reviewed on the fork default branch:
+  - `android-native/app/src/main/java/app/concat/editor/ConcatApplication.kt` — blob `9d6c2fdc47ec40041d6054243407a29fdf63bad9`.
+  - `android-native/app/src/main/java/app/concat/editor/ui/editor/MediaImport.kt` — blob `a6b0320ab1dee908befc832c1743cdf4a21d49e4`.
+  - `android-native/app/src/main/java/app/concat/editor/ui/projects/ProjectsScreen.kt` — blob `10c966382017dbe822c9bb97892b9b86faa5d6a3`.
+  - `src/crates/concat-doc/src/commands/project.rs` — blob `448b86b1345e2e666bd18ed011fdb769fca603fb`.
+  - `src/crates/concat-api/src/lib.rs` — blob `07a1df86832ade4171b9a48901f7412b29f9e865`.
+- Confirmed directory separation: Android project folders are created under `getExternalFilesDir(null)/Concat` (fallback `filesDir/Concat`), while picked originals are copied to a distinct app-private `filesDir/media` directory.
+- New evidence: Android's `duplicate(project)` copies the project directory recursively to a sibling folder, then opens/renames the copy. It does not copy `filesDir/media`, because that directory is outside the project folder. The document model stores media paths; the API import probes and records the picked file path rather than taking ownership of or copying the file into each project. Therefore project duplication naturally preserves references to the same app-private media files.
+- This confirms that deleting an imported media file when one project is deleted would risk breaking a duplicated project (and potentially any other project that references the same path). It supports treating `filesDir/media` as a shared app-level media pool, not a per-project temporary directory.
+- Refined classification: retained media is an observed shared-asset lifecycle/storage-growth behavior, not a demonstrated security vulnerability. No safe garbage-collection ownership/reference registry was identified in these reviewed paths. Do not implement destructive cleanup without a global reference inventory and tests.
+- `removeMedia` edits the document's references; it is not evidence that the physical source file is safe to delete. Existing recommendation remains: if cleanup is added, use app-level ownership/reference tracking across every project and active session, and only delete app-owned files after all references are gone and saves are durable.
+
+### Windows / desktop Automation server — launch-path refinement
+- Files reviewed:
+  - `src/crates/concat/src/main.rs` — blob `fec0b6dbbf12f94a9eb38013a94d76c8df0b0d75`.
+  - `src/crates/concat/src/launch.rs` — blob `cbee1317818c9e9f44f123c3dc319a5a9db94fdf`.
+  - `src/crates/concat-server/src/lib.rs` — blob `b169f0289c4693ee71cfec0d78ee73f3b2b14021`.
+  - `src/crates/concat-server/src/discovery.rs` — blob `aba0c6abf1d9a954f7befd2d6e1dfdfd931d30d4`.
+- Confirmed: desktop `concat --mcp` is an MCP stdio entry point. The launch parser accepts `auto`, `window`, or `headless`; the binary calls `concat_mcp::run(mode)`. This executable path does not itself construct a TCP listener in `main.rs`.
+- Confirmed: `concat_server::Config` derives `Default`; `json` and `socket` are optional and default to `None`. `Server::start` binds TCP only inside `if let Some(address) = config.json`. Thus default server configuration does not open a TCP listener. A TCP listener is opt-in at the server API configuration layer.
+- If explicitly configured with a non-loopback address, the listener is allowed and is not TLS-encrypted. Bearer-token authentication does not encrypt traffic. Keep such binds behind a trusted encrypted tunnel/proxy and avoid public/LAN binding unless deliberately secured.
+- Discovery's `Listing::new` maps unspecified IPv4/IPv6 bind addresses to loopback for local clients; this does not change the actual listener bind address. Discovery JSON includes the bearer token. Unix mode 0600 is enforced in code; Windows protection still relies on the config directory's per-user ACLs, which were not inspected on a Windows runtime.
+- Remaining Windows-specific checks: trace all production desktop UI call sites that construct/configure the server; verify Windows config directory ACL inheritance and file replacement behavior; test Windows canonicalization, junction/symlink escapes, UNC/drive-root handling, and listener shutdown on an actual Windows host.
+- No Windows runtime or ACL test was run. This remains static source review only.
+
+### Current status and next queue
+- No new confirmed remote exploit or data exposure was established in this pass.
+- Android media duplication evidence strengthens the case against deleting retained media on project deletion; treat it as shared app-level asset storage until a reference registry proves otherwise.
+- Continue with: (1) locate every production `Server::start` / `Config` construction call site and the Automation settings UI; (2) inspect Windows AppDirs/config path implementation and ACL expectations; (3) inspect Windows path tests for junctions, UNC paths and case folding; (4) map Android media references across all project manifests and app reset/cleanup paths; (5) inspect exact-tag v0.2.14 counterparts separately before applying current-main findings to the released APK.
+- No application source was modified. No Gradle/Rust build, automated test, Windows runtime test, or APK rebuild was run in this pass.

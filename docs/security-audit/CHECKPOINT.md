@@ -2357,3 +2357,16 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
   3. In an isolated test harness, use a harmless loopback HTTP endpoint and crafted playlist fixtures to verify whether probe/decode causes nested requests; test local secondary-file references separately.
   4. If confirmed, enforce an input protocol policy consistently at every FFmpeg open path and add regression tests that prove local media still works while network and out-of-root nested references are denied.
 - Validation status: source inspection only. No Android/Windows runtime test, network trace, build, or CI result was obtained. PR #8 remains open and unmerged; this checkpoint is not a security certification.
+
+
+
+## FFmpeg platform packaging and Windows picker review — 2026-12-25 WIB
+
+- Inspected the actual Android FFmpeg configure script and desktop packaging workflow.
+- Android FFmpeg is built from FFmpeg 8.1.4 source as static libraries. The configure array enables cross-compilation, static/PIC, JNI and MediaCodec and disables selected libraries/devices, but leaves FFmpeg's default protocol and demuxer registration enabled; no `--disable-network`, `--disable-protocols`, or `--disable-demuxer` appears in the configure arguments.
+- Android app manifest declares `android.permission.INTERNET`; the comment says it is used for speech model downloads. This permission is also relevant if a reachable media demuxer attempts network access. Permission presence alone does not prove a playlist can reach a network protocol.
+- Windows desktop build obtains a prebuilt BtbN FFmpeg 8.1 LGPL shared archive from `scripts/ci/deps.lock`; the exact archive URL and SHA-256 are pinned. The build workflow unpacks it and points `FFMPEG_DIR` to the directory. The repository does not build Windows FFmpeg from its own configure script, so the shipped protocol/demuxer set must be determined from that exact pinned archive (not inferred from Android's script).
+- Confirmed Windows native picker implementation in `src/crates/concat/src/platform.rs`: `pick_files` applies an optional extension filter using `rfd::FileDialog::add_filter`, then calls `pick_files()`. The platform drop handler separately accepts filesystem paths dropped onto the app; picker filters therefore cannot be treated as a security boundary for all imported files. Exact call-site filter values and actual drop-path validation remain to be mapped.
+- Confirmed media probing in `src/crates/concat-host/src/media.rs` delegates directly to `concat_media::probe(path)`; this does not add a protocol policy.
+- No production source was changed. No Windows binary was downloaded or inspected, and no Android/Windows runtime/network test was run. No vulnerability reproduction is claimed.
+- Next: map every picker and drag/drop import callsite, inspect the exact pinned BtbN archive's FFmpeg configuration/protocols/demuxers, and test with harmless local HTTP and secondary-file fixtures before deciding on a protocol allowlist.

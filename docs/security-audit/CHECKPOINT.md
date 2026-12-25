@@ -2289,3 +2289,14 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 - Added Android helper tests in `MediaImportTest.kt` for batch cleanup on explicit API rejection, preservation on cancellation, and preservation on ambiguous transport failure.
 - **Validation not yet run:** no local checkout/build environment is available in this session; GitHub Actions returned no workflow runs for the latest observed PR head. Rust formatting, cargo tests/clippy, Android Gradle tests/build, and runtime Android import/undo/cancellation tests remain pending.
 - **Current branch/PR:** `security/android-import-size-limit`, PR #8 remains open and unmerged. Latest verified head before this checkpoint update: `9ff9b9db8136f5cb4176b222c271d8521b437ce4`. GitHub metadata currently reports `mergeable=false`; this is recorded as metadata only and is not being labeled a confirmed conflict.
+
+
+## Final transaction review and refinements — 2026-12-25 WIB
+
+- Re-reviewed the complete PR patch for the new batch path. Overlay placement now explicitly creates a fresh top lane per picked file, preserving the previous Android behavior; the API enum and comments describe this accurately.
+- Android aggregate-size accounting uses a subtraction-based bound check before addition, avoiding integer overflow and avoiding dependence on newer `Math.addExact` runtime support.
+- Cleanup policy was tightened: only an explicit `ApiException` (the native API's definitive rejection response) triggers deletion after the batch request starts. Cancellation, transport/IO failures, and response-decoding failures preserve all copied files because the transaction may already have committed.
+- Confirmed by source re-fetch that the Rust document command, API dispatch/probe-all-before-apply flow, Android batch wrapper/ViewModel, regression tests, and checkpoint are all present on the branch.
+- Latest verified code head before this checkpoint append: `7bb92076668901dc2e27542c57e8ec2ae2bca66e`.
+- GitHub reports the CI workflow is active, but the repository has zero Actions runs for the PR event and no run for the latest head. Tests and builds remain unexecuted; no pass is claimed.
+- PR #8 remains open and unmerged. A direct GitHub PR metadata read after the previous batch showed `mergeable=true` / `mergeable_state=clean`; recheck after this append for the current state.

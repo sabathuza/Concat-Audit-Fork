@@ -2393,3 +2393,9 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 ### Validation and next work
 - Source review only. No Windows build/test, runtime drag/drop test, stress test, or FFmpeg controlled-listener test was run.
 - Next: trace `MediaMsg::Import` worker lifecycle and cancellation; identify the narrowest shared host boundary to enforce count/size/probe limits without breaking legitimate multi-file workflows; inspect the exact Windows FFmpeg DLL configuration or perform a benign loopback-listener test only with a controlled local endpoint.
+
+### Additional worker-lifecycle detail — Windows desktop batch probing
+- A follow-up read of `media_bin.rs` confirms `MediaMsg::Import(paths)` captures the complete vector and submits one `spawn_in_project` job. Inside that job it iterates `paths` and calls `media::probe()` for each path, collecting every result into a `Vec` before delivering it back to the UI.
+- `spawn_in_project` submits to the scheduler's `Io` lane with a project epoch. The epoch prevents results from being delivered into a different/closed project; it is not a per-file probe timeout or an import batch size/byte limit.
+- Probing is sequential within this job (not an unbounded one-task-per-file fan-out), which reduces concurrency amplification, but the total work and result vector remain proportional to the entire user-supplied path batch. No cancellation token, per-file deadline, or aggregate-byte preflight is visible in this import handler.
+- This refines the assessment: the source does not show unlimited parallel FFmpeg probes from this handler, but it does show one potentially unbounded sequential batch job and result collection. Keep the issue classified as a local user-mediated resource-hardening gap, not a demonstrated denial of service.

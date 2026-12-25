@@ -2443,3 +2443,17 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 - PR #8 remains open and unmerged. No pull_request workflow run was returned for head 03839b52caa2e9fea4926f8de2dce2187d81501c.
 - No production code changed in this pass.
 - Next: inspect the scheduler's I/O queue behavior and probe cancellation/lifecycle, then review the exact Windows FFmpeg distribution configuration. Keep all resource-exhaustion items labeled as hardening gaps until reproduced.
+
+## Follow-up — desktop probe scheduler and cancellation semantics (2026-12-25 WIB)
+
+- Reviewed the shared host worker and scheduler implementation. Desktop media imports are submitted as one `Lane::Io` job via `spawn_in_project`; the worker closure itself iterates the entire path vector sequentially and gathers all probe results.
+- The scheduler is not globally unbounded: its default per-lane waiting-queue limits are `[64, 64, 256, 4096, 4096, 4096]` in Lane::ALL order (Frame, Save, Foreground, Prefetch, Background, Io). Thus the I/O lane can queue up to 4,096 jobs, but this is a limit on import jobs, not the number of paths inside one import batch.
+- Project close calls `cancel_owner` for that project's scheduled jobs, but the media-import closure uses ordinary `paths.iter().map(media::probe)` and does not receive a cancellation token or check cancellation between files. Project epoch checking prevents stale delivery; it does not interrupt a currently running import probe loop.
+- This narrows the earlier resource assessment: there is bounded scheduler queueing and sequential probing, but no per-batch path-count/byte limit and no cooperative cancellation inside the batch. A single very large batch can still occupy an I/O worker and grow its result vector in proportion to the number of paths.
+- Candidate remains `WINDOWS-MEDIA-IMPORT-RESOURCE-001`, classified as a local user-interaction resource-exhaustion hardening gap, not a reproduced vulnerability. No crash, hang, OOM, or denial-of-service reproduction.
+- No production code change. A future fix should bound the batch at the shared import boundary and use a cancellable per-file loop (or equivalent scheduler-aware probing) while preserving clear partial-failure behavior.
+
+### Validation / state
+- Source review only; no scheduler or Windows runtime tests were executed in this pass.
+- Checkpoint commit: 7d69fe9e47ae7e8a0e2165d05dc6401a4f086a53. PR #8 remains open and unmerged; the pull_request workflow lookup for this commit returned no runs.
+- Next: inspect the exact Windows FFmpeg package configuration and remaining Android import error/limit handling; do not infer protocol availability or exploitability from the build recipe alone.

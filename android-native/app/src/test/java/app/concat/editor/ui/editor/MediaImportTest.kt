@@ -129,7 +129,7 @@ class MediaImportTest {
                     throw ApiException("refused", "injected adoption failure")
                 }
                 throw AssertionError("adoption should fail")
-            } catch (expected: IOException) {
+            } catch (expected: ApiException) {
                 assertEquals("injected adoption failure", expected.message)
             }
             assertTrue(directory.listFiles().orEmpty().isEmpty())
@@ -187,7 +187,7 @@ class MediaImportTest {
                     throw ApiException("refused", "injected batch rejection")
                 }
                 throw AssertionError("batch should fail")
-            } catch (expected: IOException) {
+            } catch (expected: ApiException) {
                 assertEquals("injected batch rejection", expected.message)
             }
             assertTrue(files.none { it.exists() })

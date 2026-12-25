@@ -2457,3 +2457,15 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 - Source review only; no scheduler or Windows runtime tests were executed in this pass.
 - Checkpoint commit: 7d69fe9e47ae7e8a0e2165d05dc6401a4f086a53. PR #8 remains open and unmerged; the pull_request workflow lookup for this commit returned no runs.
 - Next: inspect the exact Windows FFmpeg package configuration and remaining Android import error/limit handling; do not infer protocol availability or exploitability from the build recipe alone.
+
+## Follow-up — Windows FFmpeg packaging evidence (2026-12-25 WIB)
+
+- Re-read the exact Windows dependency lock and build workflow. Windows x64 and ARM64 both use the pinned BtbN FFmpeg 8.1.3-9 shared LGPL archives from autobuild-2026-09-30-13-08; the SHA-256 values are recorded in scripts/ci/deps.lock.
+- The Windows workflow downloads the locked archive, expands it, sets FFMPEG_DIR to the unpacked distribution, and later copies its DLLs into the application package.
+- The repository contains the archive URL and digest but not the archive's configure/build configuration or a local copy of the DLLs. Therefore this source review cannot establish the exact protocol/demuxer registration of the shipped Windows binary. Do not assume the Windows archive has the same configuration as Android's FFmpeg build.
+- No Windows FFmpeg binary was downloaded or inspected, and no loopback-listener test was run. The possible nested-playlist/network-protocol issue remains unverified; no SSRF or arbitrary-file-read vulnerability is claimed.
+
+### Validation / state
+- Documentation-only checkpoint; no production code changed.
+- PR #8 remains open and unmerged. Latest pull_request workflow lookup for checkpoint commit dd921109b3e79f145acfa615b27204b6d6ef313e returned no runs.
+- Next: if continuing this line, inspect the exact locked Windows archive's build configuration or safely test only a controlled local media fixture against the shipped runtime. Keep the result separate from the already documented import-resource hardening gaps.

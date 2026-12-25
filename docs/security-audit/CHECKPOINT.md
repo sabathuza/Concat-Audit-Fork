@@ -2574,3 +2574,17 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 ### Validation and state
 - Static source review plus official FFmpeg protocol documentation. No runtime reproduction, build, or tests executed.
 - No production code changed in this pass. The candidate is recorded without asserting exploitability.
+
+
+## Follow-up — FFmpeg open-call inventory and scope refinement (2026-12-25 WIB)
+
+- Expanded the source inventory beyond media probing:
+  - probe.rs opens the probed media path through ffmpeg::format::input().
+  - decode.rs has three additional input-open call sites; these are used by decoder paths.
+  - audio.rs opens project clip paths during audio mixing and opens both source video/audio paths during mux.
+  - The reviewed production call sites use the convenience input() API and do not pass a caller-supplied AVOption dictionary or protocol whitelist.
+  - Some audio.rs occurrences open Concat-generated output files in tests; these are not separate user-controlled entry points and should not be counted as additional exposure paths.
+- This confirms the missing explicit protocol policy is shared by multiple input consumers, not just the initial import probe. A malicious local playlist imported into a project may be opened again during decode or audio processing, depending on the selected stream and operation.
+- It does not prove every imported format can trigger nested access: actual demuxer detection, protocol registration in each platform's FFmpeg binary, file-extension/MIME routing, and demuxer-specific nested-resource behavior still need runtime verification.
+- Refined candidate MEDIA-FFMPEG-NESTED-INPUT-PROTOCOL-001 remains **UNVERIFIED NESTED-INPUT RESOURCE-ACCESS HARDENING GAP; NOT A CONFIRMED SSRF OR ARBITRARY-FILE-READ VULNERABILITY**.
+- No production change. No build, tests, or packaged-binary runtime test performed.

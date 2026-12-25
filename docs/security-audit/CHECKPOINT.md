@@ -2492,3 +2492,26 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 - Documentation-only checkpoint; no production code changed in this pass.
 - No tests/builds/runtime stress tests were executed. The upstream resvg source review is static and pinned to tag v0.48.1.
 - PR #8 remains open and unmerged at the time of this checkpoint. CI status must be checked against the resulting checkpoint commit; absence of a run is not a passing test.
+
+
+## Android picker-limit and copy-boundary revalidation — 2026-12-25 (WIB)
+
+### Picker contracts versus ViewModel enforcement
+- Files reviewed at the PR branch:
+  - `android-native/app/src/main/java/app/concat/editor/ui/editor/EditorScreen.kt` (blob `e365200f9e063fd0eb1b9673d2494383d93b63a2`)
+  - `android-native/app/src/main/java/app/concat/editor/ui/editor/EditorViewModel.kt` (blob `2cedc64df74ff00995115a9f34e230731c6eb5eb`)
+  - `android-native/app/src/main/java/app/concat/editor/ui/editor/MediaImport.kt` (blob `122210043ece1906528f29e2036460fa675fc318`).
+- Visual-media picker declares a 50-item maximum; overlay visual picker declares 10. Audio picker uses `OpenMultipleDocuments()` without a picker-level selection count.
+- The common ViewModel `withPickedFiles()` rejects empty selection and any selection above 50 before opening/copying the selected streams. Thus the audio picker UI itself has no count cap, but the downstream Android import path enforces the shared 50-file ceiling before copying.
+- Each stream copy enforces `maxBytes` while reading, before writing a chunk that would exceed the allowance. Per-file default is 1 GiB; batch caller passes the smaller of 1 GiB and remaining 4 GiB batch allowance. Batch accounting adds the actual copied file length after each completed copy.
+- The inspected picked-content operations route through these helpers: normal/overlay import, replace, cover picture, and subtitle import. No bypass was identified in these specific ViewModel operations.
+- Classification: **NO NEW ANDROID PICKER COUNT-BYPASS FOUND IN THE REVIEWED PATHS**. Audio picker can present a large selection, but ViewModel rejects >50 before stream copying. Runtime behavior with different Android document providers remains untested.
+
+### Copy-loop resource note
+- The stream copy uses a 1 MiB buffer and rejects a chunk before writing it if that chunk exceeds the remaining byte allowance. A provider may deliver the final read chunk into that bounded buffer before rejection, but the excess chunk is not persisted to app storage; memory overshoot at this point is bounded by one buffer, not the declared file/batch limit.
+- This is not a finding requiring a patch based on the source reviewed.
+
+### Validation and state
+- Documentation-only checkpoint; no production code changed.
+- No Android Gradle tests/build, device/provider integration test, or runtime test executed.
+- The existing tests cover stream byte boundaries and cleanup behavior, but this pass did not execute them.

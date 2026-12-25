@@ -1263,8 +1263,10 @@ impl Ed<'_> {
                     .map(|file| self.add_media(file))
                     .collect::<Result<Vec<_>, _>>()?;
                 if *overlay {
+                    let sequence = self.showing()?;
                     for id in ids {
-                        let clip = self.add_clip_first_free(id, *start)?;
+                        let lane = self.new_lane(sequence, Stack::Top)?;
+                        let clip = self.add_clip(id, lane, *start, false)?;
                         self.created_item(clip);
                     }
                     Ok(())

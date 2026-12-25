@@ -146,6 +146,14 @@ class ConcatApi(val engine: EngineBridge) {
     suspend fun redo(path: String) = view(method("edit.redo").put("path", path))
     suspend fun import(path: String, file: String) = view(method("media.import").put("path", path).put("file", file))
 
+    /** Probes all picked files, then adds and places the whole batch as one undoable edit. */
+    suspend fun importBatch(path: String, files: List<String>, start: Double, placement: String): ProjectView =
+        view(
+            method("media.importBatch").put("path", path)
+                .put("files", JSONArray().apply { files.forEach { put(it) } })
+                .put("start", start).put("placement", placement),
+        )
+
     suspend fun apply(path: String, command: JSONObject) =
         view(method("edit.apply").put("path", path).put("command", command))
 

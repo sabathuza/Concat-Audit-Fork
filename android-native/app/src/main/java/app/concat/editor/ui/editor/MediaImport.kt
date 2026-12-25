@@ -3,10 +3,10 @@
 
 package app.concat.editor.ui.editor
 
+import app.concat.editor.api.ApiException
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
-import app.concat.editor.api.ApiException
 
 /** Maximum size of one picked source file copied into private app storage (1 GiB). */
 internal const val MAX_PICKED_FILE_BYTES: Long = 1L shl 30

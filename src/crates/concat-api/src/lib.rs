@@ -59,8 +59,9 @@ use concat_host::{ProjectInfo, Session, Titles, lock, media, projects};
 pub use wire::{Command, VideoSettings};
 
 pub use message::{
-    API_VERSION, ApiError, CaptionEditOp, CaptionInfo, CaptionLayoutChange, CaptionLayoutInfo, MediaImportPlacement,
+    API_VERSION, ApiError, CaptionEditOp, CaptionInfo, CaptionLayoutChange, CaptionLayoutInfo,
     CaptionSegment, CaptionStyleInfo, CaptionWord, CaptionWordInfo, CaptionsEdited, ClipBounds,
+    MediaImportPlacement,
     Dirs, Done, EditorView, ErrorCode, Event, ExportSpec, Fill, JobState, JobStatus, ModelInfo,
     ModelsInfo, PackageInfo, ParamInfo, PeaksInfo, Picture, Reply, Request, Response, SettingsView,
     ShapeCard, Started, VersionInfo, VoiceItem, Written,
@@ -527,9 +528,12 @@ impl Api {
                 Ok(Reply::Media(media::probe(&path).map_err(ApiError::failed)?))
             }
             Request::MediaImport { path, file } => view(self.import(&path, &file)?),
-            Request::MediaImportBatch { path, files, start, placement } => {
-                view(self.import_batch(&path, &files, start, placement)?)
-            }
+            Request::MediaImportBatch {
+                path,
+                files,
+                start,
+                placement,
+            } => view(self.import_batch(&path, &files, start, placement)?),
             Request::CatalogueList { kind } => Ok(Reply::Packages(catalogue(kind.as_deref())?)),
             Request::TemplateList => Ok(Reply::Templates(templates::list(&self.dirs.config))),
             Request::ShapesList => Ok(Reply::Shapes(shape_cards())),

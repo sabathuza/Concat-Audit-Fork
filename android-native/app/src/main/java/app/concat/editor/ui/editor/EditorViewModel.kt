@@ -683,48 +683,32 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
     }
 
     /**
-     * Picked files copied into the app's storage (the engine reads paths),
-     * imported one by one in the order picked, then laid down as one run:
-     * pictures after the last picture, sound at the playhead.
+     * Copies every picked file, then asks the engine to probe, add and place
+     * the complete batch in one document transaction. Pictures start after
+     * the existing picture run; sound starts at the playhead.
      */
     fun import(uris: List<Uri>, audio: Boolean) {
         if (uris.isEmpty()) return
         change(t(R.string.mediaPane_import)) {
-            var view: ProjectView? = null
-            val ids = mutableListOf<String>()
-            for (uri in uris) {
-                val (after, file) = withPickedFile(uri) { copied ->
-                    api.import(path, copied.absolutePath) to copied
-                }
-                view = after
-                val id = after.createdId ?: after.media.firstOrNull { it.path == file.absolutePath || File(it.path).name == file.name }?.id
-                if (id != null) ids += id
+            val start = if (audio) _ui.value.position else _ui.value.view?.pictureEnd ?: 0.0
+            withPickedFiles(uris) { files ->
+                api.importBatch(path, files.map(File::getAbsolutePath), start, "sequence")
             }
-            if (ids.isEmpty()) return@change view
-            val start = if (audio) _ui.value.position else view?.pictureEnd ?: 0.0
-            apply(Commands.addClipsInSequence(ids, start))
         }
     }
 
     /**
-     * Picked pictures over the main track: each onto a new lane on top, at
-     * the playhead.
+     * Picked pictures are imported and placed on first-free overlay lanes
+     * together, so a failure cannot leave only some of the selected clips.
      */
     fun importOverlay(uris: List<Uri>) {
         if (uris.isEmpty()) return
         change(t(R.string.phoneEditor_overlay)) {
-            var view: ProjectView? = null
-            for (uri in uris) {
-                val (after, file) = withPickedFile(uri) { copied ->
-                    api.import(path, copied.absolutePath) to copied
-                }
-                val id = after.createdId ?: after.media.firstOrNull { it.path == file.absolutePath || File(it.path).name == file.name }?.id
-                    ?: continue
-                val lane = apply(Commands.addTrack(bottom = false))
-                val trackId = lane.createdId ?: lane.tracks.last().id
-                view = apply(Commands.addClip(id, trackId, _ui.value.position, ripple = false))
-                view.createdId?.let { created -> _ui.update { it.copy(selected = created) } }
+            val start = _ui.value.position
+            val view = withPickedFiles(uris) { files ->
+                api.importBatch(path, files.map(File::getAbsolutePath), start, "overlay")
             }
+            view.createdId?.let { created -> _ui.update { it.copy(selected = created) } }
             view
         }
     }
@@ -771,6 +755,51 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
                         error.addSuppressed(
                             IOException("Could not remove unadopted media import: ${file.absolutePath}")
                         )
+                    }
+                }
+            }
+            throw error
+        }
+    }
+
+    /**
+     * Copies a whole picker selection before calling the engine once. If
+     * copying fails, every completed copy is removed. Once the native batch
+     * call starts, cancellation preserves all copies because its commit
+     * outcome may be ambiguous; a definitive API rejection cleans them.
+     */
+    private suspend fun <T> withPickedFiles(
+        uris: List<Uri>,
+        action: suspend (List<File>) -> T,
+    ): T {
+        if (uris.isEmpty()) throw IOException("Choose at least one file to import.")
+        if (uris.size > MAX_PICKED_BATCH_FILES) {
+            throw IOException("A media import batch may contain at most $MAX_PICKED_BATCH_FILES files.")
+        }
+        val copied = mutableListOf<File>()
+        var actionStarted = false
+        var totalBytes = 0L
+        try {
+            for (uri in uris) {
+                val file = withContext(Dispatchers.IO) {
+                    copyIn(uri).also { copied += it }
+                }
+                totalBytes = Math.addExact(totalBytes, file.length())
+                if (totalBytes > MAX_PICKED_BATCH_BYTES) {
+                    throw IOException("The selected media batch exceeds the ${MAX_PICKED_BATCH_BYTES}-byte import limit.")
+                }
+                currentCoroutineContext().ensureActive()
+            }
+            return withFilesCleanupOnFailure(copied) { files ->
+                actionStarted = true
+                currentCoroutineContext().ensureActive()
+                action(files.toList())
+            }
+        } catch (error: Throwable) {
+            if (!actionStarted) {
+                copied.forEach { file ->
+                    if (!file.delete() && file.exists()) {
+                        error.addSuppressed(IOException("Could not remove unadopted media import: ${file.absolutePath}"))
                     }
                 }
             }

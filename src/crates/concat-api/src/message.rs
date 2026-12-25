@@ -46,7 +46,7 @@ pub const API_VERSION: &str = "0.2";
 pub enum MediaImportPlacement {
     /// End to end, starting at the requested time.
     Sequence,
-    /// Each file on its own first-free lane at the requested time.
+    /// Each file on its own newly-created top lane at the requested time.
     Overlay,
 }
 

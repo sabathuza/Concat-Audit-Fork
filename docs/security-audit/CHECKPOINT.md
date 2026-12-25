@@ -2619,3 +2619,31 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 - Source-only review of Concat's PR branch, upstream usvg v0.48.1, and FFmpeg n8.1.4 source.
 - No production code changed. No Rust/Android/Windows build or test was executed. No packaged binary protocol enumeration, loopback test, or resource-exhaustion reproduction was performed.
 - PR #8 remains open and unmerged at the previously verified commit until this checkpoint update is committed; re-fetch PR head and CI state after the write.
+
+
+
+## Follow-up — FFmpeg stream-count defaults and resvg feature/decoder boundary (2026-12-25 WIB)
+
+### FFmpeg 8.1.4 defaults clarified
+- Read the exact upstream FFmpeg n8.1.4 `libavformat/options_table.h`, matching the Android build recipe's FFmpeg version.
+- In addition to the previously recorded 5,000,000-byte `probesize` and zero/heuristic `analyzeduration`, the source declares:
+  - `max_streams = 1000`
+  - `max_probe_packets = 2500`
+  - `indexmem = 1 MiB per stream`
+  - `formatprobesize = PROBE_BUF_MAX` (symbolic compile-time constant; no numeric value asserted in this checkpoint).
+- `avformat_new_stream()` checks `s->nb_streams >= s->max_streams` before adding another stream. Thus the default 1,000-stream cap is a real library guard, not an unlimited stream count. However, 1,000 is a generous ceiling for a consumer editor and can still permit high metadata/allocation cost. Concat does not override it at reviewed input-open call sites.
+- `max_probe_packets` limits packets probed per codec stream, not total packets read by every demuxer or all later decoding. The analyze-duration heuristic is format-specific and is not a hard wall-clock deadline.
+- Security interpretation refined: FFmpeg does have meaningful default probe and stream-count guards. The gap is lack of app-specific tighter limits, cancellation/deadline enforcement and per-import resource budgets—not absence of all FFmpeg bounds. No excessive-stream fixture or resource exhaustion was reproduced. Do not label this a confirmed vulnerability.
+
+### resvg/usvg feature graph and practical SVG mitigation
+- Exact upstream resvg v0.48.1 `Cargo.toml` declares default features `svgz`, `text`, `system-fonts`, `memmap-fonts`, and `raster-images`. Concat's `resvg = "0.48"` dependency does not disable defaults, so SVGZ support is enabled in the dependency graph.
+- usvg v0.48.1's `svgz` feature enables flate2. Its top-level `Tree::from_data()` calls `decompress_svgz()`, whose `GzDecoder::read_to_end()` is unbounded.
+- A plausible bounded top-level SVGZ route is to disable resvg default features selectively while retaining required text/system-font/raster-image features, then perform a Concat-owned gzip decode with a hard output cap and pass only bounded uncompressed SVG bytes to usvg. This is a design candidate only; Cargo feature unification and Slint's other resvg/usvg dependencies must be checked before assuming the feature can actually be disabled in the final graph.
+- Exact usvg v0.48.1 `get_href_data()` calls `data_url::DataUrl::process()` then `decode_to_vec()` before invoking the configured `resolve_data` callback. The public resolver therefore cannot enforce a pre-decode size cap. A strict data-URI allocation ceiling likely requires an upstream parser API change/fork or a safe pre-parser policy; a post-decode callback size check only bounds subsequent processing, not the already incurred allocation.
+- The default external string resolver calls `std::fs::read()` before classifying the resource. Concat's canonical-path wrapper constrains location but does not constrain the read size. Replacing it with a custom bounded file reader is feasible at Concat's resolver boundary, provided it preserves image magic detection and SVG/SVGZ handling.
+- Top-level source read can be bounded directly by reading from an opened file with a byte-limited reader rather than relying only on metadata (which is subject to races). A separate output cap is still required for SVGZ decompression.
+- No patch was made because the repository has no representative SVG/SVGZ corpus and the exact final feature graph (including Slint) has not been resolved. No arbitrary byte thresholds selected.
+
+### Status and validation
+- Static source review only. No build, test, runtime fixture, or packaged binary inspection was performed.
+- No production code changed. FFmpeg stream count default and SVG parser feature behavior are documented as source-verified implementation facts; no exploitation or crash is claimed.

@@ -9,6 +9,8 @@ import java.io.InputStream
 
 /** Maximum size of one picked source file copied into private app storage (1 GiB). */
 internal const val MAX_PICKED_FILE_BYTES: Long = 1L shl 30
+internal const val MAX_PICKED_BATCH_FILES: Int = 50
+internal const val MAX_PICKED_BATCH_BYTES: Long = 4L shl 30
 
 /**
  * Copies a picked stream into app-private media storage.

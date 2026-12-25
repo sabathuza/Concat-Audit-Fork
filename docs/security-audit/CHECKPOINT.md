@@ -2398,3 +2398,30 @@ No application source code was modified in this session. Only this audit checkpo
 - Android media duplication evidence strengthens the case against deleting retained media on project deletion; treat it as shared app-level asset storage until a reference registry proves otherwise.
 - Continue with: (1) locate every production `Server::start` / `Config` construction call site and the Automation settings UI; (2) inspect Windows AppDirs/config path implementation and ACL expectations; (3) inspect Windows path tests for junctions, UNC paths and case folding; (4) map Android media references across all project manifests and app reset/cleanup paths; (5) inspect exact-tag v0.2.14 counterparts separately before applying current-main findings to the released APK.
 - No application source was modified. No Gradle/Rust build, automated test, Windows runtime test, or APK rebuild was run in this pass.
+
+
+
+## Follow-up — 2026-12-25 (WIB): production Automation settings and Windows app directories
+
+### Actual desktop server defaults and user-controlled exposure
+- Files reviewed:
+  - `src/crates/concat/src/prefs.rs` — blob `c252e79ee54dee3c51cb95800c681675a50298d4`.
+  - `src/crates/concat/src/panes/settings.rs` — blob `117bbf0c90128dd84db867b11b23cedd54b88870`.
+  - `src/crates/concat/src/lib.rs` — blob `0aafbe848908e3cede9a34282faed367de33a764`.
+- Stronger confirmation than the generic server default: `ServerPrefs::default()` sets `enabled = false`, `listen = "127.0.0.1:7420"`, and an empty token. Thus a fresh desktop preference set does not start the Automation server, and its configured default address is loopback.
+- The Settings > Automation controls allow the user to enable the server and edit host, port and token. On enable/apply, `restart_server()` parses the saved listen string as a `SocketAddr`, passes it directly as `Config.json`, and starts the server. Therefore non-loopback exposure requires a user preference/configuration change; it is not the fresh-install default.
+- Empty token means the server mints a fresh random token at each start. A supplied token is validated before start; the server logs/status expose the bound address. A non-loopback address remains plaintext and requires an external encrypted tunnel/proxy.
+- Assessment: default exposure risk is **LOW / opt-in configuration**, not an automatically exposed listener. Residual risk is user misconfiguration or a manually edited preferences file. UI warning/confirmation behavior for non-loopback was not fully verified in this pass; `server_local` is passed to the Settings UI, but the corresponding Slint presentation was not inspected.
+- This is current fork default-branch source review, not a statement about exact v0.2.14 until those blobs are matched to the tag.
+
+### Windows app config/data directory handling
+- File reviewed: `src/crates/concat-host/src/dirs.rs` — blob `17a852d50cf480f1550827089da3d591a590a0ce`.
+- Windows path selection uses `%APPDATA%/<identifier>` for config and `%LOCALAPPDATA%/<identifier>` for data (falling back to config if LOCALAPPDATA is absent). The code creates/adopts these directories and moves legacy data when applicable.
+- This is consistent with per-user Windows application-data locations. However, source inspection does not verify the effective NTFS ACLs, inheritance, reparse-point behavior, or whether environment variables are overridden in a particular runtime. No Windows machine/ACL test was run.
+- The Windows legacy-directory migration uses a junction (`mklink /J`) to leave a compatibility link after moving the former folder. This makes Windows junction/reparse-point behavior relevant to the remaining filesystem audit; no exploit is established from this helper alone.
+- Remaining checks: inspect the exact Windows migration and directory-adoption helpers around this code; test ACLs and reparse-point handling on Windows; verify that canonicalization and root checks remain safe with junctions and UNC paths.
+
+### Updated assessment
+- The normal desktop Automation configuration is disabled and loopback-only by default. The previously recorded non-loopback plaintext risk is conditional on enabling/changing the listener address.
+- Windows per-user config/data path convention is confirmed in source; actual ACL security is unverified.
+- No source code changed; no runtime, Windows ACL, Gradle or Rust tests were run.

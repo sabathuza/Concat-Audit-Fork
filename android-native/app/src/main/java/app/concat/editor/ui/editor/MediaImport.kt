@@ -68,14 +68,10 @@ internal fun copyToMediaDirectory(
 }
 
 /**
- * Keeps a copied file after successful adoption. A non-cancellation failure
- * means the caller received a definitive rejection, so the unadopted copy is
- * removed. Cancellation is different: a synchronous native request may have
- * committed before withContext discards its result on dispatcher handoff.
- * In that ambiguous case preserve the file rather than leave a project
- * referencing a file that cleanup just deleted. This can leave an orphan
- * copy when cancellation happened before the native commit; that is safer
- * than deleting a file whose adoption may already have committed.
+ * Keeps a copied file after successful adoption. Only an explicit API error
+ * proves that the native command rejected the edit and allows cleanup.
+ * Cancellation, transport failures and response-decoding failures can happen
+ * after the native commit, so preserve the file when the outcome is unknown.
  */
 internal suspend fun <T> withFileCleanupOnFailure(
     file: File,

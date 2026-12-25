@@ -2220,3 +2220,42 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 5. Trace engine import and project deletion lifecycle for retained media cleanup.
 
 - Audit remains ongoing. No confirmed remote exploit was found in this pass.
+
+
+## Follow-up — review of existing Android hardening branch (2026-12-25 WIB)
+
+### Branch provenance and integration status
+- Compared `main` with `security/android-import-size-limit`: branch is **diverged**, 83 commits ahead and 2 behind; merge base `29ba3eaa2e0b67db831b8f402424142250501ac2`. The current main head at comparison time was `a4bd5d1b68767ae9fc6331bbdeefa154d9540000`.
+- The branch contains changes to Android manifest/import code/tests, backup rules, SVG resolver/tests, API batch import, and this checkpoint. It also changes other unrelated files. Do not merge or fast-forward the whole branch without reviewing its complete diff and reconciling the two main-only commits.
+- This review inspected the branch ref directly. These changes are **present on the branch**, not confirmed merged into `main` or included in APK v0.2.14.
+
+### Android import hardening already present on the branch
+- `android-native/app/src/main/java/app/concat/editor/ui/editor/MediaImport.kt` blob `122210043ece1906528f29e2036460fa675fc318` defines:
+  - Per-file streaming limit: 1 GiB.
+  - Picker batch limit: 50 files.
+  - Aggregate picker batch limit: 4 GiB.
+  - Byte count is enforced while copying; provider-reported size is not trusted.
+  - Partial destination is removed on copy failure/cancellation.
+- `EditorViewModel.kt` blob `2cedc64df74ff00995115a9f34e230731c6eb5eb` copies the full selection before one native batch request, enforces the file-count and aggregate byte limits, and preserves copied files if the native request outcome is ambiguous. It cleans them on a definitive API rejection.
+- `ConcatApi.kt` blob `6a07c5d0ee2a722d8a35d9fa965a471f9587b7a3` adds `media.importBatch`.
+- `src/crates/concat-api/src/lib.rs` blob `4ac1b5bf794eab895fb21e6958dfe634f288c78b` checks 1..=50 files, probes all inputs before mutating the document, and applies a single `ImportMediaAndPlace` document command. Tests in this file cover rejected batches leaving the document unchanged and one-step undo of a successful batch.
+- Android `MediaImportTest.kt` blob `fba749d1d50a01fa45a71ef2c36df817797f60af` adds tests for byte-limit rejection/cleanup, exact-limit acceptance, rejected-batch cleanup, ambiguous transport failure preservation, and cancellation preservation. The test list still does not show explicit coverage for the 50-file cap, aggregate 4 GiB boundary, disk-full, or a provider blocked inside `read()`.
+- Assessment: this branch substantially addresses the earlier Android local storage-exhaustion and partial-batch concerns at source level. It is not yet verified by running the Android tests/build. The 1 GiB/4 GiB values are product-policy choices in code, not values independently validated against every user's workflow.
+- The Rust API count cap is cross-client, but the 1 GiB/4 GiB byte ceilings are in the Android picker copy path. Other clients of `media.importBatch` do not receive those same byte ceilings from the Rust API method inspected here; do not describe the byte caps as universal Concat limits.
+
+### Android backup privacy hardening already present on the branch
+- Branch manifest blob `013e9fe7bdb8f209c809daee6a52e1742b1ba4fd` explicitly sets `allowBackup=true`, `fullBackupContent=@xml/backup_rules`, and `dataExtractionRules=@xml/data_extraction_rules`.
+- `backup_rules.xml` blob `4117b60ab792bea347d154d9a41a838912f23aa8` excludes `domain="file" path="media/"`.
+- `data_extraction_rules.xml` blob `4e9297ce871398ee3ddddbf5de9fe31335308f92` excludes the same `filesDir/media` directory from both cloud backup and device transfer.
+- This is a targeted policy: imported source media is excluded while backup remains enabled for other eligible app data. The merged manifest, build output, cloud backup, and device-transfer behavior remain untested. The rule does not by itself establish backup behavior for the separate `getExternalFilesDir(null)/Concat` project directory.
+
+### SVG local-resource containment hardening already present on the branch
+- `src/crates/concat-media/src/svg.rs` blob `750c47825a422c515d17e18addab26b71617baab` canonicalizes the SVG resource root and each referenced image, then refuses image paths whose canonical target is outside that root.
+- Existing tests retain sibling-image loading and reject parent traversal and absolute paths. Platform-gated tests reject symlinks escaping the SVG folder on Windows and Unix.
+- This is meaningful source-level mitigation for `MEDIA-SVG-LOCAL-READ-001`; it is not yet a verified fix because no test suite/build was run in this session. Canonicalize-then-open can have a time-of-check/time-of-use race if an attacker can mutate the resource directory concurrently; practical reachability depends on the directory's ownership and permissions. Android's app-private media folder reduces cross-app ability to mutate it; Windows paths need separate runtime verification.
+- Review compatibility before adoption: the custom string resolver now canonicalizes hrefs as filesystem paths. Check legitimate SVG forms such as encoded filenames and supported URI forms so the security fix does not silently break valid assets.
+
+### Verification and next actions
+- This session performed remote source inspection and Git ref comparison only. No checkout, build, Gradle/Rust test, emulator/device backup test, Windows runtime test, or code modification was performed.
+- Next: review the branch's complete diff against the merge base; determine whether the branch was intended to be integrated; selectively reconcile only reviewed changes with the two commits now on main; then run Android unit tests and Rust SVG/API tests on Windows-capable CI. Inspect project deletion/media cleanup separately; the inspected `EditorViewModel.delete()` deletes a selected timeline clip, not a project folder.
+- Audit remains ongoing; no complete safety certification or new confirmed remote exploit is claimed.

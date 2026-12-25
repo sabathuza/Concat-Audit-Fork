@@ -2647,3 +2647,23 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 ### Status and validation
 - Static source review only. No build, test, runtime fixture, or packaged binary inspection was performed.
 - No production code changed. FFmpeg stream count default and SVG parser feature behavior are documented as source-verified implementation facts; no exploitation or crash is claimed.
+
+
+## Follow-up — FFmpeg wrapper API and Android quota verification (2026-12-25 WIB)
+
+### FFmpeg wrapper capability — verified; no production change
+- The branch's `src/Cargo.lock` pins `ffmpeg-the-third 6.0.0+ffmpeg-9.0` (registry checksum recorded in the lockfile), not the older 5.x line.
+- The wrapper exposes `format::input_with_dictionary`, which passes an `AVDictionary` to `avformat_open_input`; it also exposes an interrupt-callback input opener. This establishes that a future hardening change can pass selected FFmpeg input options and cancellation/deadline callbacks through the existing Rust wrapper, rather than requiring an immediate wrapper replacement. Docs: https://docs.rs/ffmpeg-the-third/6.0.0+ffmpeg-9.0/ffmpeg_the_third/format/fn.input_with_dictionary.html and https://docs.rs/ffmpeg-the-third/6.0.0+ffmpeg-9.0/ffmpeg_the_third/format/fn.input_with_interrupt.html.
+- Important implementation detail from the wrapper source: `input_with_dictionary` passes the dictionary to `avformat_open_input`, then invokes `avformat_find_stream_info` with a null options pointer. The separate interrupt opener installs the interrupt callback before open and stream-info discovery. Do not assume one API automatically supplies both controls; verify the exact 6.0 wrapper surface/source before designing a combined opener.
+- Concat's reviewed production call sites still use the convenience `ffmpeg::format::input(...)` path; no app-specific protocol whitelist, tighter probe options, or interrupt deadline was found in those reviewed paths.
+- This is a **confirmed hardening opportunity**, not evidence that a remote request, SSRF, arbitrary file read, or resource-exhaustion exploit has been reproduced. No FFmpeg option policy or patch was applied because local playlist/nested-file workflows and supported formats must first be inventoried and tested on the shipped Android and Windows builds.
+
+### Android batch quota — source revalidation
+- Re-fetched `EditorViewModel.withPickedFiles`: it rejects empty selections and more than 50 URIs, tracks cumulative bytes, and passes `minOf(MAX_PICKED_FILE_BYTES, MAX_PICKED_BATCH_BYTES - totalBytes)` to the streaming copy for each subsequent file. The copy rejects a chunk that would exceed the remaining allowance before writing that chunk. The 4 GiB aggregate and 1 GiB per-file ceilings are therefore present in the reviewed source path.
+- The reviewed unit tests cover per-file streaming boundary/partial cleanup and batch cleanup behavior. No dedicated test was identified that drives a multi-file batch across the 4 GiB aggregate boundary through `withPickedFiles`; this remains a test-coverage gap, not evidence the quota is bypassed.
+- The ViewModel path is private and no Android Gradle test/build could be executed in this environment. No test success is claimed.
+
+### PR and validation status
+- PR #8 remains open, unmerged, and mergeable. Its current head is verified as `2a5d2fbe4111dd704871b6b13a6f0fc6a2912d71`.
+- No production code was changed in this follow-up; this checkpoint records source and wrapper-API research only.
+- Rust formatting/Cargo checks, Android Gradle tests/build, Windows tests, runtime protocol fixtures, and CI execution remain unverified. No new vulnerability was reproduced.

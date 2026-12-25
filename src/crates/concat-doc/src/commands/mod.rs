@@ -1269,7 +1269,13 @@ impl Ed<'_> {
                     }
                     Ok(())
                 } else {
-                    self.add_clips_in_sequence(&ids, *start, None, false)
+                    self.add_clips_in_sequence(&ids, *start, None, false)?;
+                    if !ids.is_empty()
+                        && !matches!(&self.out.selection, Some(selected) if !selected.is_empty())
+                    {
+                        return refuse("The selected media could not be placed on the timeline.");
+                    }
+                    Ok(())
                 }
             }
             C::RemoveMedia { media } => self.remove_media(*media),

@@ -377,6 +377,12 @@ fn first_line<S: Socket>(stream: &mut S, deadline: Instant) -> Option<(String, V
     let mut chunk = [0u8; 512];
     loop {
         while let Some(end) = buffer.iter().position(|&byte| byte == b'\n') {
+            // Check the complete line before removing it from the buffer.
+            // Checking only the remaining buffer below misses an oversized
+            // line as soon as its newline arrives.
+            if end > MAX_AUTH_LINE {
+                return None;
+            }
             let rest = buffer.split_off(end + 1);
             let line = String::from_utf8(std::mem::take(&mut buffer)).ok()?;
             let line = line.trim_end_matches(['\r', '\n']);
@@ -757,6 +763,27 @@ mod tests {
         );
         let reply = talker.ask(r#"{"jsonrpc":"2.0","id":1,"method":"version"}"#);
         assert_eq!(reply["id"], 1);
+        server.stop();
+    }
+
+    #[test]
+    fn an_auth_line_over_the_cap_is_dropped_even_when_terminated() {
+        let (server, _scratch) = server(None);
+        let mut oversized = Client::reach(&server);
+        let auth = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 0,
+            "method": "auth",
+            "params": { "token": server.token() },
+        })
+        .to_string();
+        let line = format!("{auth}{}", " ".repeat(MAX_AUTH_LINE));
+        assert!(line.len() > MAX_AUTH_LINE);
+        oversized
+            .writer
+            .write_all(format!("{line}\n").as_bytes())
+            .expect("writes oversized auth line");
+        assert!(oversized.closed(), "oversized auth line is rejected");
         server.stop();
     }
 

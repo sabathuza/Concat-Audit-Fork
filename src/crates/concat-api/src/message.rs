@@ -39,6 +39,17 @@ use serde_json::Value;
 /// method or an optional field does not bump it.
 pub const API_VERSION: &str = "0.2";
 
+/// How a batch of picked files is placed after all files have been probed.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MediaImportPlacement {
+    /// End to end, starting at the requested time.
+    Sequence,
+    /// Each file on its own newly-created top lane at the requested time.
+    Overlay,
+}
+
 /// What a caller asks for. One variant per method, named `area.verb`.
 ///
 /// Every method that touches a project names it by its folder, the same
@@ -155,6 +166,20 @@ pub enum Request {
         path: String,
         /// The file to import.
         file: String,
+    },
+
+    /// Probes every file first, then adds all media and places all clips
+    /// in one undoable document transaction.
+    #[serde(rename = "media.importBatch")]
+    MediaImportBatch {
+        /// The project folder.
+        path: String,
+        /// Files in their picked order. The batch must contain 1..=50 files.
+        files: Vec<String>,
+        /// Where the first clip starts, in seconds.
+        start: f64,
+        /// Whether files are placed end to end or on separate overlay lanes.
+        placement: MediaImportPlacement,
     },
 
     /// Every effect package the build knows, with its parameters, so a

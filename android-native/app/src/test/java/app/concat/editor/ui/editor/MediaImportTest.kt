@@ -3,6 +3,7 @@
 
 package app.concat.editor.ui.editor
 
+import app.concat.editor.api.ApiException
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -125,10 +126,10 @@ class MediaImportTest {
             val file = copyToMediaDirectory("content".byteInputStream(), directory, "clip.mp4")
             try {
                 withFileCleanupOnFailure(file) {
-                    throw IOException("injected adoption failure")
+                    throw ApiException("refused", "injected adoption failure")
                 }
                 throw AssertionError("adoption should fail")
-            } catch (expected: IOException) {
+            } catch (expected: ApiException) {
                 assertEquals("injected adoption failure", expected.message)
             }
             assertTrue(directory.listFiles().orEmpty().isEmpty())
@@ -154,7 +155,7 @@ class MediaImportTest {
     }
 
     @Test
-    fun cancelledAdoptionRemovesTheCopiedFile() = runBlocking {
+    fun cancelledAdoptionPreservesTheFileBecauseCommitMayHaveSucceeded() = runBlocking {
         val directory = Files.createTempDirectory("concat-media-import-test").toFile()
         try {
             val file = copyToMediaDirectory("content".byteInputStream(), directory, "clip.mp4")
@@ -166,7 +167,77 @@ class MediaImportTest {
             } catch (expected: kotlinx.coroutines.CancellationException) {
                 assertEquals("cancelled", expected.message)
             }
+            assertTrue("a cancelled native adoption may already have committed; preserve its source file", file.exists())
+            assertEquals("content", file.readText())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun rejectedBatchRemovesEveryNewCopiedFile() = runBlocking {
+        val directory = Files.createTempDirectory("concat-media-import-test").toFile()
+        try {
+            val files = listOf(
+                copyToMediaDirectory("one".byteInputStream(), directory, "one.mp4"),
+                copyToMediaDirectory("two".byteInputStream(), directory, "two.mp4"),
+            )
+            try {
+                withFilesCleanupOnFailure(files) {
+                    throw ApiException("refused", "injected batch rejection")
+                }
+                throw AssertionError("batch should fail")
+            } catch (expected: ApiException) {
+                assertEquals("injected batch rejection", expected.message)
+            }
+            assertTrue(files.none { it.exists() })
             assertTrue(directory.listFiles().orEmpty().isEmpty())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun ambiguousTransportFailurePreservesBatchFiles() = runBlocking {
+        val directory = Files.createTempDirectory("concat-media-import-test").toFile()
+        try {
+            val files = listOf(
+                copyToMediaDirectory("one".byteInputStream(), directory, "one.mp4"),
+                copyToMediaDirectory("two".byteInputStream(), directory, "two.mp4"),
+            )
+            try {
+                withFilesCleanupOnFailure(files) {
+                    throw IOException("response lost after native call")
+                }
+                throw AssertionError("the transport should fail")
+            } catch (expected: IOException) {
+                assertEquals("response lost after native call", expected.message)
+            }
+            assertTrue(files.all { it.exists() })
+            assertEquals(listOf("one", "two"), files.map { it.readText() })
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun cancelledBatchPreservesEveryFileBecauseCommitMayHaveSucceeded() = runBlocking {
+        val directory = Files.createTempDirectory("concat-media-import-test").toFile()
+        try {
+            val files = listOf(
+                copyToMediaDirectory("one".byteInputStream(), directory, "one.mp4"),
+                copyToMediaDirectory("two".byteInputStream(), directory, "two.mp4"),
+            )
+            try {
+                withFilesCleanupOnFailure(files) {
+                    throw kotlinx.coroutines.CancellationException("cancelled")
+                }
+                throw AssertionError("batch should be cancelled")
+            } catch (expected: kotlinx.coroutines.CancellationException) {
+                assertEquals("cancelled", expected.message)
+            }
+            assertTrue(files.all { it.exists() })
+            assertEquals(listOf("one", "two"), files.map { it.readText() })
         } finally {
             directory.deleteRecursively()
         }
@@ -182,6 +253,36 @@ class MediaImportTest {
             assertNotEquals(first.absolutePath, second.absolutePath)
             assertEquals("one", first.readText())
             assertEquals("two", second.readText())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun exceedingByteLimitRemovesPartialTarget() {
+        val directory = Files.createTempDirectory("concat-media-import-test").toFile()
+        try {
+            try {
+                copyToMediaDirectory("123456".byteInputStream(), directory, "clip.mp4", maxBytes = 5)
+                throw AssertionError("copy should exceed the configured byte limit")
+            } catch (expected: IOException) {
+                assertTrue(expected.message!!.contains("import limit"))
+            }
+            assertTrue(
+                "an oversized import must not leave a partial target",
+                directory.listFiles().orEmpty().isEmpty(),
+            )
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun fileAtByteLimitIsAccepted() {
+        val directory = Files.createTempDirectory("concat-media-import-test").toFile()
+        try {
+            val file = copyToMediaDirectory("12345".byteInputStream(), directory, "clip.mp4", maxBytes = 5)
+            assertEquals("12345", file.readText())
         } finally {
             directory.deleteRecursively()
         }

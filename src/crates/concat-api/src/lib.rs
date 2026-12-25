@@ -45,7 +45,7 @@ use base64::Engine as _;
 use concat_core::Halt;
 use concat_doc::commands::Command as DocCommand;
 use concat_doc::model::{self as dm, ItemId, Model};
-use concat_doc::{AnyId, Document};
+use concat_doc::{AnyId, Document, Tick};
 use concat_effects::Catalogue;
 use concat_effects::manifest::Kind;
 use concat_export::{ExportClip, ExportRequest};
@@ -61,7 +61,8 @@ pub use wire::{Command, VideoSettings};
 pub use message::{
     API_VERSION, ApiError, CaptionEditOp, CaptionInfo, CaptionLayoutChange, CaptionLayoutInfo,
     CaptionSegment, CaptionStyleInfo, CaptionWord, CaptionWordInfo, CaptionsEdited, ClipBounds,
-    Dirs, Done, EditorView, ErrorCode, Event, ExportSpec, Fill, JobState, JobStatus, ModelInfo,
+    Dirs, Done, EditorView, ErrorCode, Event, ExportSpec, Fill, JobState, JobStatus,
+    MediaImportPlacement, ModelInfo,
     ModelsInfo, PackageInfo, ParamInfo, PeaksInfo, Picture, Reply, Request, Response, SettingsView,
     ShapeCard, Started, VersionInfo, VoiceItem, Written,
 };
@@ -527,6 +528,12 @@ impl Api {
                 Ok(Reply::Media(media::probe(&path).map_err(ApiError::failed)?))
             }
             Request::MediaImport { path, file } => view(self.import(&path, &file)?),
+            Request::MediaImportBatch {
+                path,
+                files,
+                start,
+                placement,
+            } => view(self.import_batch(&path, &files, start, placement)?),
             Request::CatalogueList { kind } => Ok(Reply::Packages(catalogue(kind.as_deref())?)),
             Request::TemplateList => Ok(Reply::Templates(templates::list(&self.dirs.config))),
             Request::ShapesList => Ok(Reply::Shapes(shape_cards())),
@@ -862,6 +869,49 @@ impl Api {
     pub fn import(&mut self, path: &str, file: &str) -> Result<EditorView, ApiError> {
         let media = media::probe(file).map_err(ApiError::failed)?.to_new_media();
         self.apply_doc(path, DocCommand::AddMedia { media })
+    }
+
+    /// Probes every picked file before making one document transaction
+    /// that adds the media and places all resulting clips.
+    pub fn import_batch(
+        &mut self,
+        path: &str,
+        files: &[String],
+        start: f64,
+        placement: MediaImportPlacement,
+    ) -> Result<EditorView, ApiError> {
+        const MAX_FILES: usize = 50;
+        if files.is_empty() {
+            return Err(ApiError::invalid("Choose at least one file to import."));
+        }
+        if files.len() > MAX_FILES {
+            return Err(ApiError::invalid(format!(
+                "A media import batch may contain at most {MAX_FILES} files."
+            )));
+        }
+        let start = Tick::from_display_seconds(start)
+            .ok_or_else(|| ApiError::invalid("The import start time is not a finite, valid time."))?;
+        self.session(path)?;
+        // Probe the complete batch before touching the open document. A
+        // failure at any index therefore cannot leave earlier media added.
+        let probed = files
+            .iter()
+            .map(|file| {
+                media::probe(file)
+                    .map_err(ApiError::failed)?
+                    .to_new_media()
+                    .doc()
+                    .map_err(ApiError::invalid)
+            })
+            .collect::<Result<Vec<_>, ApiError>>()?;
+        self.apply_doc(
+            path,
+            DocCommand::ImportMediaAndPlace {
+                media: probed,
+                start,
+                overlay: placement == MediaImportPlacement::Overlay,
+            },
+        )
     }
 
     /// [`Request::TemplateInstantiate`].
@@ -3037,6 +3087,125 @@ mod tests {
                 }),
             }
         );
+    }
+
+    #[test]
+    fn media_import_batch_request_parses_placement_mode() {
+        let request: Request = serde_json::from_value(json!({
+            "method": "media.importBatch",
+            "path": "/p",
+            "files": ["/a.mp4", "/b.mp4"],
+            "start": 1.5,
+            "placement": "overlay"
+        }))
+        .expect("parses");
+        assert_eq!(
+            request,
+            Request::MediaImportBatch {
+                path: "/p".to_owned(),
+                files: vec!["/a.mp4".to_owned(), "/b.mp4".to_owned()],
+                start: 1.5,
+                placement: MediaImportPlacement::Overlay,
+            }
+        );
+    }
+
+    #[test]
+    fn refused_batch_placement_commits_neither_media_nor_clips() {
+        let before = Document::<Model>::new();
+        let command = DocCommand::ImportMediaAndPlace {
+            media: vec![
+                still("/picked/no-timeline-one.png").doc().expect("first media"),
+                still("/picked/no-timeline-two.png").doc().expect("second media"),
+            ],
+            start: Tick::ZERO,
+            overlay: false,
+        };
+        assert!(concat_doc::commands::made(&before, &command).is_err());
+        assert_eq!(before.tables().media.iter().count(), 0);
+        assert!(before.tables().items.iter().next().is_none());
+    }
+
+    #[test]
+    fn batch_media_import_and_sequence_placement_are_one_undoable_edit() {
+        let (mut api, scratch, _) = api();
+        let path = project(&mut api, &scratch, "Batch sequence");
+        let files = vec![
+            still("/picked/first.png").doc().expect("first media"),
+            still("/picked/second.png").doc().expect("second media"),
+        ];
+        let placed = api
+            .apply_doc(
+                &path,
+                DocCommand::ImportMediaAndPlace {
+                    media: files,
+                    start: Tick::ZERO,
+                    overlay: false,
+                },
+            )
+            .expect("batch placement");
+        assert!(placed.can_undo);
+        assert_eq!(doc(&api, &path).tables().media.iter().count(), 2);
+        assert_eq!(clips(&api, &path).len(), 2);
+
+        let undone = view(ok(api.dispatch(Request::EditUndo { path: path.clone() })));
+        assert!(!undone.can_undo);
+        assert_eq!(doc(&api, &path).tables().media.iter().count(), 0);
+        assert!(clips(&api, &path).is_empty());
+    }
+
+    #[test]
+    fn batch_overlay_import_places_every_clip_on_a_separate_lane_in_one_undo_step() {
+        let (mut api, scratch, _) = api();
+        let path = project(&mut api, &scratch, "Batch overlay");
+        let files = vec![
+            still("/picked/overlay-one.png").doc().expect("first media"),
+            still("/picked/overlay-two.png").doc().expect("second media"),
+        ];
+        let placed = api
+            .apply_doc(
+                &path,
+                DocCommand::ImportMediaAndPlace {
+                    media: files,
+                    start: Tick::ZERO,
+                    overlay: true,
+                },
+            )
+            .expect("overlay placement");
+        assert!(placed.can_undo);
+        let placed_clips = clips(&api, &path);
+        assert_eq!(placed_clips.len(), 2);
+        assert_ne!(placed_clips[0].1.lane, placed_clips[1].1.lane);
+        assert_eq!(secs(placed_clips[0].1.start), secs(placed_clips[1].1.start));
+        assert_eq!(doc(&api, &path).tables().media.iter().count(), 2);
+
+        let undone = view(ok(api.dispatch(Request::EditUndo { path: path.clone() })));
+        assert!(!undone.can_undo);
+        assert_eq!(doc(&api, &path).tables().media.iter().count(), 0);
+        assert!(clips(&api, &path).is_empty());
+    }
+
+    #[test]
+    fn batch_import_rejects_invalid_batch_before_mutating_the_project() {
+        let (mut api, scratch, _) = api();
+        let path = project(&mut api, &scratch, "Rejected batch");
+        assert!(api
+            .import_batch(&path, &[], 0.0, MediaImportPlacement::Sequence)
+            .is_err());
+        let too_many = vec!["/not-probed".to_owned(); 51];
+        assert!(api
+            .import_batch(&path, &too_many, 0.0, MediaImportPlacement::Sequence)
+            .is_err());
+        assert!(api
+            .import_batch(
+                &path,
+                &["/definitely/missing/media.mp4".to_owned()],
+                0.0,
+                MediaImportPlacement::Sequence,
+            )
+            .is_err());
+        assert_eq!(doc(&api, &path).tables().media.iter().count(), 0);
+        assert!(clips(&api, &path).is_empty());
     }
 
     #[test]

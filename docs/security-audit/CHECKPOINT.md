@@ -2168,3 +2168,558 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 5. Windows: continue prioritizing filesystem resolver behavior and local media import resource bounds.
 
 - No application code was changed. This entry is static source/dependency review plus documentation review; no builds, test suites, emulator tests, or Windows runtime tests were run.
+
+## Remediation branch — Android picked-file byte ceiling (2026-12-24 WIB)
+
+- Branch: `security/android-import-size-limit`, based on audit checkpoint `29ba3eaa2e0b67db831b8f402424142250501ac2`.
+- Changed `android-native/app/src/main/java/app/concat/editor/ui/editor/MediaImport.kt`: streaming copy now enforces a hard 1 GiB per-picked-file ceiling (`MAX_PICKED_FILE_BYTES`) while bytes are read. The check does not trust ContentProvider size metadata; the file that crosses the ceiling is rejected before the excess chunk is written, and the existing failure cleanup removes the partial target.
+- The ceiling applies to every Android path using `withPickedFile` (media import, replace, cover picture, and subtitle import), not only multi-select import.
+- Changed `android-native/app/src/test/java/app/concat/editor/ui/editor/MediaImportTest.kt`: added tests for rejecting an over-limit stream and cleaning its partial file, and accepting a stream exactly at the configured limit.
+- The 1 GiB ceiling preserves the previously discussed 450 MB test case while bounding an individual provider stream. It is a conservative first guardrail, not a complete storage policy.
+- **Not yet implemented:** aggregate batch byte quota, maximum number of selected files, free-space preflight, bounded stream read deadline, multi-file adoption rollback, Android backup exclusions, SVG resolver containment, and FFmpeg protocol restrictions.
+- **Validation:** source changes were written to the GitHub branch and re-fetched for review. Tests have been added but have **not been run**; no Gradle build, emulator test, or Windows runtime test has been performed. The existing `mobile.yml` pull-request workflow is configured to build Android arm64 and x86_64 and run API 30/35 emulator smoke tests when a PR is opened; no PR has been opened and no CI result exists for this branch.
+- No production release or upstream repository was changed. The default branch remains unchanged; this work is isolated on the remediation branch pending validation/review.
+
+### Next remediation steps
+1. Add aggregate multi-file import limits and verify failure behavior for partially adopted batches.
+2. Inspect and test the merged release manifest, then apply a targeted backup policy that excludes source media without accidentally excluding projects/settings.
+3. Add SVG resolver containment tests and a narrow fix that preserves legitimate sibling assets.
+4. Add bounded FFmpeg probing and local-only protocol policy after confirming required import formats on Android and Windows.
+
+## Backup policy remediation — Android imported media (2026-12-24 WIB)
+
+- Owner decision: exclude imported source media from backup/restore transfer; retain normal backup behavior for the rest of app data.
+- `android-native/app/src/main/AndroidManifest.xml` now explicitly sets `android:allowBackup="true"`, `android:fullBackupContent="@xml/backup_rules"`, and `android:dataExtractionRules="@xml/data_extraction_rules"`.
+- Added `android-native/app/src/main/res/xml/backup_rules.xml`: legacy Auto Backup excludes only `<files-dir>/media/` (`domain="file"`, `path="media/"`).
+- Added `android-native/app/src/main/res/xml/data_extraction_rules.xml`: Android 12+ cloud backup and device-transfer sections each exclude only `domain="file"`, `path="media/"`.
+- `ConcatApplication.mediaDir` remains `File(filesDir, "media")`; projects remain under `getExternalFilesDir(null)/Concat` (or the app external-files fallback). The exclusions are scoped to the imported media subdirectory and do not disable backup globally.
+- Validation status: XML and manifest source files have been re-fetched from the remediation branch and reviewed. The merged release manifest, actual cloud backup/restore, and device-to-device transfer have not yet been executed. CI/build validation is pending a pull request.
+- The changes remain isolated on `security/android-import-size-limit`; no production/default branch merge or release has occurred.
+
+## SVG resource confinement remediation — Android and Windows (2026-12-24 WIB)
+
+- Verified the exact locked upstream source at `linebender/resvg` tag `v0.48.1`, `crates/usvg/src/parser/image.rs`: its default string resolver treats `xlink:href` as a filesystem path, opens it, and accepts absolute paths or paths relative to `Options::resources_dir`; URLs are ignored rather than fetched. This confirms a local-image-file read primitive, not HTTP/SSRF.
+- Updated `src/crates/concat-media/src/svg.rs`: canonicalize the SVG's containing resource directory and each requested image path; allow the resolved target only when it remains under the canonical resource directory. This preserves legitimate sibling/child image assets while rejecting `../` escapes, absolute paths outside the directory, and symlinks resolving outside it. The shared Rust media crate means this applies to Android and Windows builds.
+- Added tests for `../` traversal and absolute outside paths, plus symlink escapes on Unix and Windows (Windows symlink case skips if the runner lacks symlink privileges). Existing sibling-image rendering test remains the compatibility guard.
+- The resolver continues to use the upstream default string resolver after the containment check, so image-format validation remains upstream behavior. Data URLs are unchanged. No network fetch was introduced.
+- Validation: exact upstream v0.48.1 source was inspected; Concat patch and tests are committed to the remediation branch. Tests, Clippy, Windows CI, and Android CI have not yet been observed as passing. The PR is open as a draft so the repository's CI can exercise Linux and Windows engine tests and Android builds/emulator smoke checks.
+- Remaining concerns: aggregate multi-file Android import quota and partial multi-file adoption behavior; backup runtime verification on Android 12+ and legacy backup; Windows filesystem import resource bounds beyond SVG path containment; FFmpeg demuxer/protocol behavior remains unverified.
+
+## Pull request and CI follow-up — 2026-12-24 WIB
+
+- Pull request #8 is open and marked ready for review: https://github.com/sabathuza/Concat-Audit-Fork/pull/8. It is not merged.
+- The repository's `.github/workflows/ci.yml` is active and its configured PR checks include Linux engine tests/lints plus Windows desktop engine tests; `.github/workflows/mobile.yml` builds Android arm64/x86_64 and runs Android API 30/35 emulator smoke checks.
+- After marking PR #8 ready, queried GitHub Actions runs for head `9571201fe2d534ef57424cec690ed2bc9bd66da5`; GitHub returned zero workflow runs and the combined commit status is empty. Therefore no CI/build/test result is available yet; do not treat this as pass or fail.
+- The PR includes the Android backup exclusions, Android per-file import cap/tests, and shared Rust SVG path confinement/tests. The PR head remains `security/android-import-size-limit`; base/default branch remains unchanged.
+- Exact upstream `v0.48.1` resolver source confirms default local-file path loading and no URL fetching. The Concat fix canonicalizes both resource root and target and confines image loads to the resource root. Added traversal, absolute-path, and symlink regression tests; these remain unexecuted pending CI.
+
+## FFmpeg protocol surface follow-up — Android and Windows (2026-12-24 WIB)
+
+- `concat-media/src/probe.rs` and `decode.rs` call `ffmpeg::format::input()` with the local filesystem path; no explicit URL is passed by the reviewed picker import path.
+- Android picker review: visual media uses `PickMultipleVisualMedia(50)` (image/video), audio uses `OpenMultipleDocuments()` with `audio/*`, replacement audio uses `OpenDocument()` with `audio/*`. This narrows ordinary picker exposure but is not a proof that nested container/playlist references cannot invoke additional protocols.
+- `src/scripts/ffmpeg-mobile.sh` builds FFmpeg 8.1.4 but does not pass `--disable-network`, `--disable-protocols`, or an explicit protocol allowlist. Therefore the build configuration alone does not establish network protocols are absent.
+- No protocol restriction patch applied: must first verify the required local container/protocol combinations on Android and Windows and inspect the ffmpeg-the-third wrapper's dictionary/open API. A premature whitelist could break legitimate imports. No SSRF/private-network access has been reproduced; this remains a hardening question, not a confirmed exploit.
+- Android batch import has a 50-item visual-picker cap but audio multi-document selection has no visible count cap. The per-file 1 GiB limit does not yet impose a total batch quota; adding one safely requires understanding engine media rollback/adoption semantics because imports are currently adopted sequentially.
+- PR #8 is now marked ready for review, remains open and unmerged. GitHub Actions still reports no runs/statuses for the current PR head, so all newly added tests remain pending execution.
+
+
+## Android multi-file import transaction review — 2026-12-24 WIB
+
+- Reviewed `EditorViewModel.import(uris, audio)` and `importOverlay(uris)` on `security/android-import-size-limit`. Both process selected URIs sequentially: copy one file, call `api.import(path, copied.absolutePath)` (which adopts it into the project), then proceed to the next URI. Timeline placement occurs only after the sequential media-import loop for the standard import path; overlay placement is performed per item.
+- Confirmed partial-batch state risk: if a later copy/probe/adoption fails or the coroutine is cancelled, earlier successful `media.import` calls have already mutated the project. The current loop has no enclosing rollback. This is a verified failure-atomicity gap in the source flow, not evidence of remote exploitation or data corruption. Overlay imports can also leave earlier clips/tracks applied if a later item fails.
+- The shared API wire enum supports `RemoveMedia { media_id }` and the native media-bin UI uses a corresponding remove operation, but Android's `Commands` helper does not currently expose a remove-media helper. The project-level removal semantics and whether they also delete the copied source file were not fully verified; therefore no rollback patch was attempted. A safe implementation must separately handle project model rollback, timeline/track rollback, and copied-file cleanup without deleting media that was already present before this batch.
+- Picker review reconfirmed: visual import uses `PickMultipleVisualMedia(50)`; overlay uses `PickMultipleVisualMedia(10)`; audio uses `OpenMultipleDocuments()` with no application-level selected-item cap. Android's official Photo Picker documentation notes that the platform max is ignored when the picker falls back to `ACTION_OPEN_DOCUMENT`; therefore the UI picker limit alone is not a universal hard limit. Source: https://developer.android.com/training/data-storage/shared/photo-picker.
+- The official Android Storage Access Framework documentation confirms `ACTION_OPEN_DOCUMENT` can return multiple selected documents through `ClipData`; it does not establish an app-level aggregate byte quota. Source: https://developer.android.com/guide/components/intents-common.html.
+- Current remediation already limits each copied file to 1 GiB, but there is no aggregate batch byte quota or audio item-count guard in the reviewed ViewModel path. Do not add a naive quota only after adoption; preflight must account for unknown ContentProvider sizes and streaming bytes, and abort/rollback must be designed before adoption or be transactionally reversible.
+- No source changes were made in this review. No Android build, unit tests, emulator tests, or Windows tests were run. PR #8 remains open, ready for review, unmerged; verified head remains `de701034bcbf81192573f570e1b09b14cb2aeed7`.
+
+### Next steps
+1. Inspect engine `media.import` and `RemoveMedia` implementation to establish whether removing a media record is reversible and whether physical source files are deleted or retained.
+2. Inspect the Android audio picker fallback and UI feedback path; design a hard application-level item cap independent of picker implementation.
+3. Implement batch preflight/rollback only after proving the cleanup semantics. Add tests for failure on item N, cancellation mid-batch, duplicate URI, and cleanup of newly copied files while preserving pre-existing media.
+
+
+## Deeper Android import transaction and cancellation review — 2026-12-24 WIB
+
+- Fetched PR #8 discussion and review timeline: zero issue comments, zero inline review comments, and zero review submissions were returned at audit time.
+- Read src/crates/concat-doc/src/commands/project.rs: Ed::remove_media removes the media record and every item using it, clears enhanced-copy references, picture/sequence backgrounds, and cover references, and sweeps transitions. It is a destructive document operation for any timeline use, not a safe generic cleanup primitive. The doc command does not delete the underlying file path; physical file deletion is not performed by this method.
+- Read src/crates/concat-doc/src/history.rs: undo restores the prior document snapshot; a batch of commands applied in one draft is one undo step. This supports designing an atomic batch command rather than issuing one API import request per URI.
+- Read src/crates/concat-api/src/lib.rs: Api::import probes one file then calls apply_doc(AddMedia); each Android api.import call is a separate document apply/history commit. Api::apply(SetCover Picture) also first commits AddMedia if the picture is not already in the bin, then applies SetCover separately.
+- Read EditorViewModel.change: all ViewModel edits run under a shared Kotlin Mutex (edits.withLock), which serializes the ViewModel's edit operations. This is relevant if a rollback design uses undo, but does not prove that every engine/API operation in the application shares that lock.
+- Confirmed the standard multi-import path performs sequential api.import commits and then one addClipsInSequence command. Overlay import commits media, then adds a track and clip per item. Therefore a failure/cancellation can leave partial media and, for overlays, partial tracks/clips. The source code comments describe these operations but do not implement a batch transaction.
+- Identified a high-confidence cancellation consistency hazard in withPickedFile: the adoption callback is wrapped by withFileCleanupOnFailure, which deletes the copied file for any thrown error including CancellationException. ConcatApi.request itself uses withContext(Dispatchers.IO) around synchronous engine.call. If the native request commits successfully but coroutine cancellation wins the dispatcher handoff before the result reaches the caller, withPickedFile treats the operation as failed and deletes a file the project may now reference. The helper's existing tests only simulate cancellation by throwing before adoption; they do not model a committed native operation followed by a cancelled return. This is a source-level race analysis, not yet a runtime reproduction.
+- Affected callers include normal media import, overlay media import, clip replacement, and cover-picture setting. Subtitle import intentionally consumes the file contents into captions and deletes the temporary file on success, so it needs separate treatment.
+- Existing MediaImportTest.kt covers copy failure, close failure, copy cancellation, adoption failure, successful adoption, cancellation during adoption, unique filenames, and per-file size boundary. It has no test for native adoption committed but caller receives cancellation, no multi-file partial-failure rollback test, and no overlay rollback test.
+- No production code was changed in this deeper review. Proposed safe direction: (1) add an engine/API batch-import operation that probes all paths before changing the document and applies all AddMedia commands in one DocCommand::Batch/history step; (2) make copied-file adoption state cancellation-safe, so a committed API operation cannot cause cleanup of a referenced file; (3) handle timeline/overlay placement failure by rolling back the single batch step while still inside the ViewModel edit mutex, then delete only newly-created copied files; (4) never use RemoveMedia as cleanup without accounting for its deletion of all clips/background/cover references.
+- No Android/Windows build or runtime tests were run. PR #8 still open and unmerged. This checkpoint is recorded on the existing PR branch.
+
+
+## Kotlin cancellation semantics and Windows comparison — 2026-12-24 WIB
+
+- Cross-checked the cancellation race against official kotlinx.coroutines documentation: withContext dispatches a result back to the original dispatcher with a prompt-cancellation guarantee when the dispatcher changes; if the original context is cancelled before it resumes, the result is discarded and CancellationException is thrown. The Android ConcatApi.request switches to Dispatchers.IO from the ViewModel coroutine, and EngineBridge.call invokes the native API synchronously. Thus the commit-can-succeed/result-can-be-discarded window is supported by the documented runtime semantics. Source: https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/with-context.html.
+- Android helper comment already acknowledges that withContext can discard a completed result on return from the copy step, but that safeguard only preserves the copied File reference; the adoption wrapper still deletes it on any CancellationException. This strengthens the source-level finding. Runtime reproduction and an end-to-end regression test remain pending.
+- Compared Windows desktop import in src/crates/concat/src/panes/media_bin.rs: it probes all selected paths first, gathers successful AddMedia commands, then applies them together using Command::Batch. This is one document transaction for successful imports, unlike Android's one media.import commit per URI. Probe failures are collected and successful items still import; the UI reports the first failure. No Android-style copy-and-adopt cancellation cleanup race is present in this desktop path because it uses user-selected filesystem paths directly.
+- Windows desktop's batch is atomic for the successful AddMedia commands, but the flow intentionally supports partial success when some probes fail. No claim is made that this is a security vulnerability. The shared SVG path-confinement patch remains relevant to Windows because it lives in concat-media.
+- No source changes or runtime tests were made. Next remediation priority remains Android: atomic batch import, cancellation-safe adoption tracking, rollback of timeline placement, and tests for dispatcher-return cancellation and partial overlay failure.
+
+
+## Android picked-file cancellation consistency fix — 2026-12-25 WIB
+
+- Changed `android-native/app/src/main/java/app/concat/editor/ui/editor/MediaImport.kt`: `withFileCleanupOnFailure` now deletes a copied file for definitive non-cancellation failures, but preserves it when the action throws `CancellationException`.
+- Rationale: `ConcatApi.request` invokes the synchronous native `engine.call` inside `withContext(Dispatchers.IO)`. Kotlin's documented prompt-cancellation guarantee can discard a completed result during dispatcher handoff. Therefore cancellation does not prove that native adoption failed. Deleting the file in that ambiguous state could leave the project referring to a missing source file.
+- Trade-off recorded explicitly in code: cancellation before native commit can leave an orphan copy. This conservative change prioritizes project/media consistency over eager cleanup. Copy-stage cancellation still removes partial/unadopted targets because adoption has not started.
+- Updated `MediaImportTest.kt`: the cancellation-during-adoption test now asserts that the copied file is preserved. This is a helper-level regression test; it does not simulate a real native commit followed by dispatcher cancellation.
+- Verified source/test changes by re-fetching both files from the PR branch. The two GitHub file updates produced commits `a70a4547a6cb48f943e83e554f070621361586c6` and `6935f6b4aa53b8669598e31aa3596f23753a5698`; current PR head observed as `6935f6b4aa53b8669598e31aa3596f23753a5698`.
+- **Still not fixed:** multi-file imports remain sequential and can partially mutate the project if a later file fails; overlay import can leave earlier tracks/clips. No aggregate batch quota or application-level audio item cap has been added. A proper engine-level transaction and placement rollback still need implementation.
+- **Validation:** tests are added but not run. No Gradle build, Android emulator test, Windows test, or CI pass is claimed. PR #8 remains open and unmerged; GitHub's latest metadata response reports `mergeable=false`, which must be rechecked rather than interpreted as a confirmed conflict.
+
+
+## Android multi-file import transaction — 2026-12-25 WIB
+
+- Added document command `ImportMediaAndPlace` in `src/crates/concat-doc/src/commands/mod.rs`. It adds all already-probed media and creates the selected sequence/overlay clips in the same document draft. If placement fails, the draft is dropped; no partial media or clips are committed. A successful batch is one history/undo step.
+- Added API request `media.importBatch` in `src/crates/concat-api/src/message.rs` and dispatch/implementation in `src/crates/concat-api/src/lib.rs`. The API validates 1..=50 paths and the start time, confirms the target project is open, probes every path first, then submits one `ImportMediaAndPlace` command.
+- Added placement modes:
+  - `sequence`: selected files are placed end-to-end starting at the supplied time.
+  - `overlay`: each file gets a newly-created top lane and is placed at the same start time, preserving the prior Android overlay behavior.
+- Android API wrapper: `android-native/app/src/main/java/app/concat/editor/api/ConcatApi.kt`.
+- Android ViewModel: `EditorViewModel.import` and `importOverlay` now copy the complete selection, then make one API request instead of importing each file and placing clips in separate edits.
+- Android batch copy guardrails: at most 50 files and 4 GiB total per batch; the existing 1 GiB per-file streaming ceiling remains. If copying fails or the batch limit is exceeded before the API call, all newly copied files are cleaned.
+- Adoption cleanup is conservative: copied files are removed only after an explicit `ApiException` rejection. Cancellation, transport errors, and response-decoding errors preserve the files because the native transaction may already have committed even if the caller did not receive a usable result. This can leave orphan files after an ambiguous failure, but avoids dangling project references.
+- Added Rust regression tests in `src/crates/concat-api/src/lib.rs` for request parsing, one-step sequence import/undo, overlay lanes/undo, refused placement rollback, and invalid-batch rejection without project mutation.
+- Added Android helper tests in `MediaImportTest.kt` for batch cleanup on explicit API rejection, preservation on cancellation, and preservation on ambiguous transport failure.
+- **Validation not yet run:** no local checkout/build environment is available in this session; GitHub Actions returned no workflow runs for the latest observed PR head. Rust formatting, cargo tests/clippy, Android Gradle tests/build, and runtime Android import/undo/cancellation tests remain pending.
+- **Current branch/PR:** `security/android-import-size-limit`, PR #8 remains open and unmerged. Latest verified head before this checkpoint update: `9ff9b9db8136f5cb4176b222c271d8521b437ce4`. GitHub metadata currently reports `mergeable=false`; this is recorded as metadata only and is not being labeled a confirmed conflict.
+
+
+## Final transaction review and refinements — 2026-12-25 WIB
+
+- Re-reviewed the complete PR patch for the new batch path. Overlay placement now explicitly creates a fresh top lane per picked file, preserving the previous Android behavior; the API enum and comments describe this accurately.
+- Android aggregate-size accounting uses a subtraction-based bound check before addition, avoiding integer overflow and avoiding dependence on newer `Math.addExact` runtime support.
+- Cleanup policy was tightened: only an explicit `ApiException` (the native API's definitive rejection response) triggers deletion after the batch request starts. Cancellation, transport/IO failures, and response-decoding failures preserve all copied files because the transaction may already have committed.
+- Confirmed by source re-fetch that the Rust document command, API dispatch/probe-all-before-apply flow, Android batch wrapper/ViewModel, regression tests, and checkpoint are all present on the branch.
+- Latest verified code head before this checkpoint append: `7bb92076668901dc2e27542c57e8ec2ae2bca66e`.
+- GitHub reports the CI workflow is active, but the repository has zero Actions runs for the PR event and no run for the latest head. Tests and builds remain unexecuted; no pass is claimed.
+- PR #8 remains open and unmerged. A direct GitHub PR metadata read after the previous batch showed `mergeable=true` / `mergeable_state=clean`; recheck after this append for the current state.
+
+
+## Android aggregate import quota — enforced while streaming — 2026-12-25 WIB
+
+- Re-reviewed the newly-added 4 GiB Android batch limit and found that the first implementation checked aggregate size only after each selected file had been fully copied. This meant a batch at its remaining quota could temporarily write up to one additional per-file allowance (up to 1 GiB) before rejecting and cleaning the batch.
+- Fixed EditorViewModel.withPickedFiles: before copying each URI, it computes the remaining batch allowance and passes min(1 GiB per-file cap, remaining batch bytes) into copyIn.
+- Extended copyIn to forward the selected maximum into copyToMediaDirectory, whose streaming loop rejects the first chunk that would exceed the limit and removes that partial target. The batch now cannot write more than 4 GiB in aggregate (apart from the bounded in-memory read buffer), while retaining the 1 GiB per-file ceiling.
+- Re-fetched the updated Kotlin source from security/android-import-size-limit and inspected the exact commit diff. Commit: https://github.com/sabathuza/Concat-Audit-Fork/commit/16a90684b02267c426e0438d1b344d479f78f273.
+- Validation: source/diff review only. No Kotlin/Gradle test or Android build was executed; no CI run exists for this commit. Existing helper tests cover exact and exceeded streaming byte limits, but the ViewModel-to-helper aggregate budget path remains untested at runtime.
+- PR #8 remains open and unmerged. Android/Windows scope unchanged. Do not merge until CI and runtime checks are available.
+
+
+## Final source review — overlay lane compile correction — 2026-12-25 WIB
+
+- A manual compile-oriented review of the new document command found one definite Rust name-resolution error: the overlay branch used Stack::Top without importing Stack into this module. The existing code qualifies the same enum as place::Stack elsewhere.
+- Corrected the new lane call to place::Stack::Top. Exact updated source was re-fetched and the commit diff confirms the one-token qualification fix.
+- Fix commit: https://github.com/sabathuza/Concat-Audit-Fork/commit/d26e587b04b09498a53be1a1c6c2086a4cde5a15.
+- Combined with the preceding aggregate-quota streaming fix (16a90684b02267c426e0438d1b344d479f78f273), this is source review only. Rust formatting, cargo check/test/clippy, Kotlin/Gradle test/build, and device runtime tests remain unexecuted.
+- GitHub Actions returned no pull_request workflow run for the fix commit. Do not claim CI passed. PR #8 remains open and unmerged.
+
+
+## Android batch-import and Windows validation-path review — 2026-12-25 WIB
+
+- Re-read the complete Android streaming copy helper, ViewModel batch orchestration, Rust API batch handler, document command and clip-placement helper, SVG resolver, backup rules, and Android regression tests from the current branch.
+- Confirmed the sequence placement guard is meaningful: add_clips_in_sequence returns an empty selection when the combined duration cannot be represented, and ImportMediaAndPlace rejects that draft so media and clips do not commit. The overlay branch creates a separate top lane for each clip and commits as one document edit.
+- Confirmed Android enforces both the 1 GiB per-file ceiling and 4 GiB aggregate ceiling in the streaming copy path; the streaming helper rejects over-limit chunks and removes partial files. Batch cleanup preserves files when the native outcome is ambiguous, avoiding document references to deleted media.
+- Reviewed backup configuration: filesDir/media/ is excluded from legacy cloud backup, Android 12+ cloud backup, and device transfer; other file-domain data remains eligible. Manifest merging and device runtime behavior still need validation.
+- Reviewed .github/workflows/ci.yml: pull requests are configured to trigger CI; engine jobs include Linux and Windows 2022/2025 coverage. The workflow does not build/test the Android Gradle app. The Windows symlink-escape test is present under cfg(windows) and is intended to run on the Windows engine job, but no successful run for this PR head has been observed.
+- No further definite source-level defect was confirmed in this pass. This is not a build/test result: Rust formatting, Cargo tests/clippy, Windows tests, Android Gradle tests/build, and device runtime tests remain unexecuted.
+- PR #8 remains open and unmerged. Do not merge based on source review alone.
+
+
+
+## FFmpeg nested-input and network-protocol audit — 2026-12-25 WIB
+
+- Scope: Android and Windows media-import/probe/decode paths. This pass was source review plus comparison with FFmpeg's official protocol/format documentation; no malicious media sample was executed.
+- Confirmed direct FFmpeg input-opening call sites:
+  - `src/crates/concat-media/src/probe.rs`: `probe()` calls `ffmpeg::format::input(&drawn)`.
+  - `src/crates/concat-media/src/decode.rs`: `Decoder::open()` calls `ffmpeg::format::input(path)`.
+  - `src/crates/concat-media/src/audio.rs`: audio mix opens clip paths through `ffmpeg::format::input(path)`; mux opens its video/audio inputs the same way.
+  - The reviewed call sites do not pass an explicit FFmpeg input dictionary/options containing `protocol_whitelist`, and the source reviewed does not install a custom AVIO layer or per-input protocol restriction.
+- Android FFmpeg build configuration: `src/scripts/ffmpeg-mobile.sh` builds FFmpeg 8.1.4. Its configure arguments disable several libraries/devices and optional codecs, but do not include `--disable-network`, `--disable-protocols`, or a selective protocol allowlist. The script also does not disable the default demuxer set.
+- FFmpeg's official protocol documentation says supported protocols are enabled by default unless disabled at configure time, and describes `protocol_whitelist` as the input control for allowed protocols. Official formats documentation describes HLS and concat demuxers; the concat demuxer reads a text list of referenced files. Sources reviewed: https://www.ffmpeg.org/ffmpeg-protocols.html and https://www.ffmpeg.org/ffmpeg-all.html.
+- Android import reachability nuance:
+  - Visual media selection uses `PickMultipleVisualMedia` with image/video types.
+  - Audio import uses `OpenMultipleDocuments()` launched with MIME filter `audio/*`.
+  - This means not every arbitrary playlist/container extension is necessarily selectable through the normal Android UI. Some audio playlist MIME types may still match `audio/*`; actual provider behavior and end-to-end HLS/playlist reachability have not been tested.
+  - Android app manifest INTERNET permission was recorded in the earlier manifest audit. If a supported imported playlist reaches FFmpeg's HLS/network-capable demuxers, the process has the permission needed for outbound connections.
+- Windows import path: `src/crates/concat/src/panes/media_bin.rs` receives selected filesystem paths and probes them with `media::probe`; successful probe results are batched into the document. The picker/filter implementation and the exact Windows FFmpeg distribution's enabled protocol/demuxer set were not established in this pass.
+- Security significance: this is a confirmed missing defense-in-depth control at the FFmpeg input boundary and a plausible nested-resource/network access attack surface. It is **not yet recorded as a reproduced SSRF or arbitrary-file-read vulnerability**: actual input reachability, protocol registration in the shipped binaries, and nested-resource behavior still require controlled tests on Android and Windows.
+- No production code was changed. Do not add a blanket protocol allowlist until the normal local media formats and nested local-file requirements are enumerated; an over-broad restriction could break legitimate imports.
+- Next verification:
+  1. Identify exact Windows picker filters and Android MIME-provider behavior for playlist formats.
+  2. Inspect the actual Android and Windows linked FFmpeg builds (protocols/demuxers registered).
+  3. In an isolated test harness, use a harmless loopback HTTP endpoint and crafted playlist fixtures to verify whether probe/decode causes nested requests; test local secondary-file references separately.
+  4. If confirmed, enforce an input protocol policy consistently at every FFmpeg open path and add regression tests that prove local media still works while network and out-of-root nested references are denied.
+- Validation status: source inspection only. No Android/Windows runtime test, network trace, build, or CI result was obtained. PR #8 remains open and unmerged; this checkpoint is not a security certification.
+
+
+
+## FFmpeg platform packaging and Windows picker review — 2026-12-25 WIB
+
+- Inspected the actual Android FFmpeg configure script and desktop packaging workflow.
+- Android FFmpeg is built from FFmpeg 8.1.4 source as static libraries. The configure array enables cross-compilation, static/PIC, JNI and MediaCodec and disables selected libraries/devices, but leaves FFmpeg's default protocol and demuxer registration enabled; no `--disable-network`, `--disable-protocols`, or `--disable-demuxer` appears in the configure arguments.
+- Android app manifest declares `android.permission.INTERNET`; the comment says it is used for speech model downloads. This permission is also relevant if a reachable media demuxer attempts network access. Permission presence alone does not prove a playlist can reach a network protocol.
+- Windows desktop build obtains a prebuilt BtbN FFmpeg 8.1 LGPL shared archive from `scripts/ci/deps.lock`; the exact archive URL and SHA-256 are pinned. The build workflow unpacks it and points `FFMPEG_DIR` to the directory. The repository does not build Windows FFmpeg from its own configure script, so the shipped protocol/demuxer set must be determined from that exact pinned archive (not inferred from Android's script).
+- Confirmed Windows native picker implementation in `src/crates/concat/src/platform.rs`: `pick_files` applies an optional extension filter using `rfd::FileDialog::add_filter`, then calls `pick_files()`. The platform drop handler separately accepts filesystem paths dropped onto the app; picker filters therefore cannot be treated as a security boundary for all imported files. Exact call-site filter values and actual drop-path validation remain to be mapped.
+- Confirmed media probing in `src/crates/concat-host/src/media.rs` delegates directly to `concat_media::probe(path)`; this does not add a protocol policy.
+- No production source was changed. No Windows binary was downloaded or inspected, and no Android/Windows runtime/network test was run. No vulnerability reproduction is claimed.
+- Next: map every picker and drag/drop import callsite, inspect the exact pinned BtbN archive's FFmpeg configuration/protocols/demuxers, and test with harmless local HTTP and secondary-file fixtures before deciding on a protocol allowlist.
+
+## Follow-up — Windows import entry-point and drag-and-drop resource-boundary review (2026-12-25 WIB)
+
+### Scope and evidence
+- Reviewed `src/crates/concat/src/lib.rs`, `src/crates/concat/src/host.rs`, `src/crates/concat/src/platform.rs`, and `src/crates/concat/src/panes/media_bin.rs` on `security/android-import-size-limit`.
+- Editor Media Bin's `on_import_media` calls `host::pick_files_then` with `IMPORT_MEDIA_EXTENSIONS`, then forwards returned paths to `MediaMsg::Import`.
+- The File menu's `import` action calls the same `pick_files_then` helper with `filter: None`; therefore this entry point does not constrain the selected file extensions in the native dialog.
+- Windows native `platform::pick_files` applies `rfd::FileDialog::add_filter` only when a filter is provided. This is a user-interface convenience, not a security boundary.
+- Windows drag-and-drop is handled by winit `WindowEvent::DroppedFile`; each path is appended to `DropHandler.pending`, and `about_to_wait` drains the entire vector to the application callback. There is no count cap at this event-collection boundary.
+- The application callback in `lib.rs` routes dropped media paths to `MediaMsg::Import` (or the launch-screen start flow). The media-bin import handler probes each supplied path and gathers results before applying successful imports. The picker and drop paths therefore converge on the same media probe path.
+- The desktop media-bin handler does not show a maximum path count, aggregate-byte budget, or per-probe deadline. Android's recently added 50-file / 4-GiB streaming limits do not protect the Windows desktop entry points.
+
+### Assessment
+- Finding candidate: `WINDOWS-MEDIA-IMPORT-RESOURCE-001`.
+- Classification: **LOCAL USER-INTERACTION RESOURCE-EXHAUSTION HARDENING GAP; NOT A REPRODUCED VULNERABILITY**.
+- Evidence supports an unbounded number of dropped paths being accumulated and handed to a worker for probing. A large drag/drop batch or a large multi-select batch can therefore consume memory, I/O, CPU, and FFmpeg parser resources. No hang, crash, memory exhaustion, or denial-of-service reproduction was performed.
+- The unfiltered File menu route means arbitrary local files can reach FFmpeg probing through an ordinary user action; extension filtering on the Media Bin dialog cannot be relied upon as a security control.
+- No production patch was made. A safe fix should enforce limits at the shared import boundary so it covers Media Bin picker, File menu picker, and drag-and-drop together; include a maximum file count, aggregate byte budget, bounded probe concurrency/deadline, clear rejection feedback, and cleanup semantics. The exact compatible Windows limits should be tested before choosing values.
+- Existing FFmpeg network-resource candidate remains separate: this review establishes import reachability and missing app-level batch bounds, not that an imported playlist causes outbound network access.
+
+### Validation and next work
+- Source review only. No Windows build/test, runtime drag/drop test, stress test, or FFmpeg controlled-listener test was run.
+- Next: trace `MediaMsg::Import` worker lifecycle and cancellation; identify the narrowest shared host boundary to enforce count/size/probe limits without breaking legitimate multi-file workflows; inspect the exact Windows FFmpeg DLL configuration or perform a benign loopback-listener test only with a controlled local endpoint.
+
+### Additional worker-lifecycle detail — Windows desktop batch probing
+- A follow-up read of `media_bin.rs` confirms `MediaMsg::Import(paths)` captures the complete vector and submits one `spawn_in_project` job. Inside that job it iterates `paths` and calls `media::probe()` for each path, collecting every result into a `Vec` before delivering it back to the UI.
+- `spawn_in_project` submits to the scheduler's `Io` lane with a project epoch. The epoch prevents results from being delivered into a different/closed project; it is not a per-file probe timeout or an import batch size/byte limit.
+- Probing is sequential within this job (not an unbounded one-task-per-file fan-out), which reduces concurrency amplification, but the total work and result vector remain proportional to the entire user-supplied path batch. No cancellation token, per-file deadline, or aggregate-byte preflight is visible in this import handler.
+- This refines the assessment: the source does not show unlimited parallel FFmpeg probes from this handler, but it does show one potentially unbounded sequential batch job and result collection. Keep the issue classified as a local user-mediated resource-hardening gap, not a demonstrated denial of service.
+
+## Follow-up — SVG source-size and shared media-import resource boundaries (2026-12-25 WIB)
+
+### SVG source read
+- Reviewed `src/crates/concat-media/src/svg.rs` at the current PR head.
+- `svg::readable(path)` obtains metadata and checks whether a cached drawing exists. If it must render, it calls `std::fs::read(path)` to load the entire SVG source into a `Vec<u8>` before parsing.
+- The renderer constrains the output drawing's longest side to 3840 pixels and checks whether `tiny_skia::Pixmap::new(width, height)` succeeds. This is an output-raster bound, not a source-file byte bound; it does not prevent the complete source file from being read and parsed first.
+- The project media-bin path invokes `concat_media::probe`, which calls `svg::readable` for SVG/SVGZ inputs. The same readable path is also used by the decoder for later picture processing (previously reviewed).
+- Android's copied media imports have a per-file streaming ceiling of 1 GiB, and its multi-file picker has 50-file / 4-GiB limits. Those controls bound the Android copy path but do not provide a practical SVG-specific parser budget; desktop imports operate on filesystem paths directly and do not use the Android copy helper.
+- Candidate: `MEDIA-SVG-UNBOUNDED-SOURCE-001`.
+- Classification: **LOCAL INPUT RESOURCE-EXHAUSTION HARDENING GAP; NOT REPRODUCED**. A very large or pathological SVG may consume substantial memory/CPU during source read and parsing. No OOM, hang, crash, or malicious SVG reproduction was performed.
+- No production patch made. Proposed mitigation: reject SVG/SVGZ source files above an explicit byte ceiling before `std::fs::read`, and add tests for exact-boundary acceptance, over-boundary rejection, SVGZ handling, and cache-hit behavior. Choose the ceiling based on representative legitimate design-tool SVGs and test sibling image compatibility. Consider separately bounding referenced sibling-image decoding and parse/render time; source-byte cap alone does not constrain all SVG complexity.
+ 
+### Shared import boundary review
+- `MediaMsg::Import(paths)` is the common desktop media-bin handler reached from the filtered Media Bin dialog, unfiltered File > Import dialog, and Windows drag-and-drop. It receives the full vector, schedules one project-scoped I/O job, probes every path sequentially, and collects every result before delivery.
+- The project epoch in `spawn_in_project` prevents stale results being applied to a different project; it is not a cancellation deadline or count/byte budget.
+- Android's `withPickedFiles` enforces 50 files and 4 GiB while streaming each URI to app-private storage. Single-file replace, cover-picture and subtitle helpers use the 1-GiB per-file cap. This review did not identify a route in the inspected Android ViewModel methods that copies picked content without `copyIn`; the desktop path remains distinct.
+- The narrowest practical desktop enforcement point appears to be the shared `MediaMsg::Import(paths)` handler before scheduling probes, with byte accounting based on filesystem metadata plus a streaming/actual-size check where feasible. Metadata-only checks are not sufficient against concurrent file replacement or sparse/virtual files; a safe implementation should define behavior for unreadable files and avoid reading every file fully just to count it.
+- No desktop code change made because an untested hard-coded threshold could reject legitimate professional media workflows. Need define product-compatible limits and add focused unit tests before patching.
+
+### Validation
+- Source review only. No SVG stress test, Windows runtime import, Android runtime test, memory profiling, or build/test was run.
+- These candidates remain distinct from the FFmpeg nested-resource/network candidate. No SSRF, arbitrary-file-read, or remote attacker-to-import path is established by this pass.
+- Next: inspect available test seams around `MediaMsg::Import` and SVG parsing; determine whether an existing media-size policy or user-configurable setting exists; propose measured desktop limits before changing code.
+
+## Follow-up — SVG fixture inventory and existing import-policy search (2026-12-25 WIB)
+
+### SVG compatibility evidence
+- Enumerated the tracked repository tree at the current audit head and identified all 14 tracked .svg files.
+- The tracked SVGs are application branding/assets, ranging from 16,035 to 39,695 bytes. The repository tree contains no tracked .svgz sample and no representative user-authored design-tool SVG corpus.
+- These small brand assets demonstrate that the app's own icons are not large, but they are not representative of imported customer artwork, embedded vector illustrations, or SVGs with placed images. They do not justify choosing a hard source-byte ceiling.
+- The existing SVG test module exercises rendering, cache reuse, sibling image resolution, path traversal rejection, symlink confinement, and malformed input, but does not include source-size boundary tests or a representative large SVG corpus.
+- Decision: do not add an arbitrary SVG source-size cap yet. Obtain representative user-generated SVG/SVGZ samples (including placed images) and measure compatibility before selecting a threshold. The unbounded full-file read remains a hardening candidate, not a reproduced vulnerability.
+
+### Existing desktop import-policy search
+- Searched the current repository code index for file-size/import quota patterns and reviewed the shared MediaMsg::Import path. No existing general desktop media-import count/aggregate-size policy was identified in the returned source results.
+- The current desktop handler still accepts the complete path vector, probes sequentially in one project-scoped I/O job, and collects all probe results before returning them. The worker is not an unbounded per-file parallel fan-out; its total work/result memory still scales with the supplied batch.
+- Decision: no desktop cap was added. A compatible policy needs representative professional workflows and explicit UX for rejected files; Android's 50-file/4-GiB policy is not automatically portable to desktop.
+
+### Validation / state
+- Source and repository-tree review only. No build, test, stress test, memory profile, or SVG compatibility corpus run.
+- PR #8 remains open and unmerged. No pull_request workflow run was returned for head 03839b52caa2e9fea4926f8de2dce2187d81501c.
+- No production code changed in this pass.
+- Next: inspect the scheduler's I/O queue behavior and probe cancellation/lifecycle, then review the exact Windows FFmpeg distribution configuration. Keep all resource-exhaustion items labeled as hardening gaps until reproduced.
+
+## Follow-up — desktop probe scheduler and cancellation semantics (2026-12-25 WIB)
+
+- Reviewed the shared host worker and scheduler implementation. Desktop media imports are submitted as one `Lane::Io` job via `spawn_in_project`; the worker closure itself iterates the entire path vector sequentially and gathers all probe results.
+- The scheduler is not globally unbounded: its default per-lane waiting-queue limits are `[64, 64, 256, 4096, 4096, 4096]` in Lane::ALL order (Frame, Save, Foreground, Prefetch, Background, Io). Thus the I/O lane can queue up to 4,096 jobs, but this is a limit on import jobs, not the number of paths inside one import batch.
+- Project close calls `cancel_owner` for that project's scheduled jobs, but the media-import closure uses ordinary `paths.iter().map(media::probe)` and does not receive a cancellation token or check cancellation between files. Project epoch checking prevents stale delivery; it does not interrupt a currently running import probe loop.
+- This narrows the earlier resource assessment: there is bounded scheduler queueing and sequential probing, but no per-batch path-count/byte limit and no cooperative cancellation inside the batch. A single very large batch can still occupy an I/O worker and grow its result vector in proportion to the number of paths.
+- Candidate remains `WINDOWS-MEDIA-IMPORT-RESOURCE-001`, classified as a local user-interaction resource-exhaustion hardening gap, not a reproduced vulnerability. No crash, hang, OOM, or denial-of-service reproduction.
+- No production code change. A future fix should bound the batch at the shared import boundary and use a cancellable per-file loop (or equivalent scheduler-aware probing) while preserving clear partial-failure behavior.
+
+### Validation / state
+- Source review only; no scheduler or Windows runtime tests were executed in this pass.
+- Checkpoint commit: 7d69fe9e47ae7e8a0e2165d05dc6401a4f086a53. PR #8 remains open and unmerged; the pull_request workflow lookup for this commit returned no runs.
+- Next: inspect the exact Windows FFmpeg package configuration and remaining Android import error/limit handling; do not infer protocol availability or exploitability from the build recipe alone.
+
+## Follow-up — Windows FFmpeg packaging evidence (2026-12-25 WIB)
+
+- Re-read the exact Windows dependency lock and build workflow. Windows x64 and ARM64 both use the pinned BtbN FFmpeg 8.1.3-9 shared LGPL archives from autobuild-2026-09-30-13-08; the SHA-256 values are recorded in scripts/ci/deps.lock.
+- The Windows workflow downloads the locked archive, expands it, sets FFMPEG_DIR to the unpacked distribution, and later copies its DLLs into the application package.
+- The repository contains the archive URL and digest but not the archive's configure/build configuration or a local copy of the DLLs. Therefore this source review cannot establish the exact protocol/demuxer registration of the shipped Windows binary. Do not assume the Windows archive has the same configuration as Android's FFmpeg build.
+- No Windows FFmpeg binary was downloaded or inspected, and no loopback-listener test was run. The possible nested-playlist/network-protocol issue remains unverified; no SSRF or arbitrary-file-read vulnerability is claimed.
+
+### Validation / state
+- Documentation-only checkpoint; no production code changed.
+- PR #8 remains open and unmerged. Latest pull_request workflow lookup for checkpoint commit dd921109b3e79f145acfa615b27204b6d6ef313e returned no runs.
+- Next: if continuing this line, inspect the exact locked Windows archive's build configuration or safely test only a controlled local media fixture against the shipped runtime. Keep the result separate from the already documented import-resource hardening gaps.
+
+
+## Additional SVG resource-boundary review — 2026-12-25 (WIB)
+
+### SVG/SVGZ unbounded source and decompression allocation
+- Reviewed branch source: `src/crates/concat-media/src/svg.rs` (blob `750c47825a422c515d17e18addab26b71617baab`), `src/crates/concat-media/Cargo.toml` (blob `e5586ef486798dcdf810749a9193f33d998635d4`).
+- `readable()` obtains metadata, checks the generated-PNG cache, then calls `std::fs::read(path)` with no source-byte ceiling before parsing.
+- `.svgz` is explicitly accepted by `is_svg()`. The direct `resvg = "0.48"` dependency does not disable default features; upstream resvg/usvg v0.48.1 defaults include `svgz`.
+- Exact upstream implementation reviewed at `linebender/resvg` tag v0.48.1: `Tree::from_data()` detects gzip data and calls `decompress_svgz()`; that function creates a Vec and calls `GzDecoder::read_to_end()` without an output-size limit. Therefore a small compressed SVGZ can expand to a much larger allocation before XML parsing.
+- usvg v0.48.1 does enforce a maximum of 1,000,000 SVG elements, which is a useful parser guard, but it does not bound the decompressed byte buffer or the initial full-file read.
+- SVG fixtures directory currently contains no SVG/SVGZ sample assets; its listed fixtures are small video/audio samples, so this repository does not provide compatibility evidence for selecting a safe production size threshold.
+- Classification: `MEDIA-SVG-SVGZ-UNBOUNDED-INPUT-001` — **LOCAL INPUT RESOURCE-EXHAUSTION HARDENING GAP; NOT REPRODUCED**. Source behavior is confirmed; no OOM, hang, crash, or crafted decompression-bomb reproduction was performed.
+- Proposed mitigation for a future patch: enforce a documented compressed-source byte ceiling before reading and a separate bounded decompressed-output ceiling in a controlled SVGZ decode path; preserve ordinary SVG compatibility based on real design-tool sample measurements. Add exact-boundary/over-limit, SVGZ expansion, malformed gzip, and cache-hit regression tests. A pre-read metadata check alone is not a complete race-safe read bound; the actual read/decompression must stop at the limit.
+
+### Windows shared import batch boundary — compatibility evidence update
+- Reconfirmed `src/crates/concat/src/panes/media_bin.rs`: `MediaMsg::Import(Vec<PathBuf>)` schedules one worker that sequentially probes every supplied path and collects all results; this shared boundary has no visible path-count, aggregate-byte, or per-probe deadline guard.
+- `src/crates/concat-media/fixtures` contains no representative large production media or SVG samples. The available fixtures are only about 1.7 KB–53 KB. Therefore they cannot justify a desktop cap compatible with professional editing workloads.
+- Keep `WINDOWS-MEDIA-IMPORT-RESOURCE-001` classified as a **LOCAL USER-INTERACTION RESOURCE-EXHAUSTION HARDENING GAP; NOT REPRODUCED**. No arbitrary desktop limit was introduced.
+
+### Validation and state
+- Documentation-only checkpoint; no production code changed in this pass.
+- No tests/builds/runtime stress tests were executed. The upstream resvg source review is static and pinned to tag v0.48.1.
+- PR #8 remains open and unmerged at the time of this checkpoint. CI status must be checked against the resulting checkpoint commit; absence of a run is not a passing test.
+
+
+## Android picker-limit and copy-boundary revalidation — 2026-12-25 (WIB)
+
+### Picker contracts versus ViewModel enforcement
+- Files reviewed at the PR branch:
+  - `android-native/app/src/main/java/app/concat/editor/ui/editor/EditorScreen.kt` (blob `e365200f9e063fd0eb1b9673d2494383d93b63a2`)
+  - `android-native/app/src/main/java/app/concat/editor/ui/editor/EditorViewModel.kt` (blob `2cedc64df74ff00995115a9f34e230731c6eb5eb`)
+  - `android-native/app/src/main/java/app/concat/editor/ui/editor/MediaImport.kt` (blob `122210043ece1906528f29e2036460fa675fc318`).
+- Visual-media picker declares a 50-item maximum; overlay visual picker declares 10. Audio picker uses `OpenMultipleDocuments()` without a picker-level selection count.
+- The common ViewModel `withPickedFiles()` rejects empty selection and any selection above 50 before opening/copying the selected streams. Thus the audio picker UI itself has no count cap, but the downstream Android import path enforces the shared 50-file ceiling before copying.
+- Each stream copy enforces `maxBytes` while reading, before writing a chunk that would exceed the allowance. Per-file default is 1 GiB; batch caller passes the smaller of 1 GiB and remaining 4 GiB batch allowance. Batch accounting adds the actual copied file length after each completed copy.
+- The inspected picked-content operations route through these helpers: normal/overlay import, replace, cover picture, and subtitle import. No bypass was identified in these specific ViewModel operations.
+- Classification: **NO NEW ANDROID PICKER COUNT-BYPASS FOUND IN THE REVIEWED PATHS**. Audio picker can present a large selection, but ViewModel rejects >50 before stream copying. Runtime behavior with different Android document providers remains untested.
+
+### Copy-loop resource note
+- The stream copy uses a 1 MiB buffer and rejects a chunk before writing it if that chunk exceeds the remaining byte allowance. A provider may deliver the final read chunk into that bounded buffer before rejection, but the excess chunk is not persisted to app storage; memory overshoot at this point is bounded by one buffer, not the declared file/batch limit.
+- This is not a finding requiring a patch based on the source reviewed.
+
+### Validation and state
+- Documentation-only checkpoint; no production code changed.
+- No Android Gradle tests/build, device/provider integration test, or runtime test executed.
+- The existing tests cover stream byte boundaries and cleanup behavior, but this pass did not execute them.
+
+
+## Follow-up — nested SVG recursion and embedded-resource allocation review (2026-12-25 WIB)
+
+### Nested SVG reference recursion
+- Reviewed the exact PR-branch implementation in `src/crates/concat-media/src/svg.rs` and upstream resvg/usvg v0.48.1 at its release tag.
+- Concat's custom `resolve_string` resolver canonicalizes external image paths and rejects paths outside the SVG's containing directory. This is an important path-confinement control, but it does not track already-parsed SVG files or impose a nested-SVG depth limit.
+- Upstream usvg v0.48.1's default string resolver reads a referenced image file completely with `std::fs::read`. When the detected image format is SVG/SVGZ, it calls `load_sub_svg()`; that calls `Tree::from_data_nested()`, which parses nested image references with a resolver that forwards data-URI resolution and ignores external-file references only inside that nested tree. For a nested SVG's own sibling reference, the outer configured resolver remains the one used while parsing the nested tree.
+- The reviewed path therefore permits same-directory SVG files to refer to one another recursively (for example, A.svg includes B.svg and B.svg includes A.svg). No cycle/visited-set or explicit nesting-depth guard was identified in the reviewed Concat resolver or upstream parser path. This can plausibly cause unbounded recursive parsing/stack exhaustion, but no reproducer was run; do not call this a confirmed crash or exploitable vulnerability yet.
+- Candidate: `MEDIA-SVG-NESTED-RECURSION-001` — **LOCAL INPUT PARSER-RESOURCE-EXHAUSTION HARDENING GAP; NOT REPRODUCED**.
+- Separate related boundary: sibling raster references are loaded as full byte vectors by the upstream default resolver, and data URIs are decoded fully before image-kind resolution. Concat currently has no independent byte ceiling for those referenced resources or decoded data URI payloads. This is source-confirmed unbounded allocation behavior, not a demonstrated OOM.
+- SVGZ remains separately covered by `MEDIA-SVG-SVGZ-UNBOUNDED-INPUT-001`: full source read plus upstream gzip `read_to_end()` without an output limit.
+
+### Mitigation direction (not implemented)
+- Add a bounded, cycle-aware resolver for external SVG image references. Track canonical paths along the active parse chain (not a global visited set that would incorrectly reject legitimate reuse) and enforce a conservative maximum nesting depth; reject only the cyclic/depth-exceeding reference while preserving the parent SVG.
+- Enforce byte limits while actually reading referenced raster/SVG resources, not only via metadata checks. Apply a separate decoded-size ceiling to data URI payloads and a decompressed-output ceiling to SVGZ.
+- Preserve legitimate sibling-image references and common design-tool output. The repository has no representative SVG/SVGZ corpus, so do not choose arbitrary thresholds or change production behavior until sample compatibility is checked.
+- Add regression fixtures for direct self-reference, two-file cycles, an allowed shallow nested SVG, repeated non-cyclic reuse, oversized raster references, oversized data URI payloads, and SVGZ expansion. Include platform-independent tests where possible.
+
+### Windows import worker lifecycle follow-up
+- Reconfirmed that the Windows/shared desktop import handler submits one project-scoped I/O job and probes the supplied paths sequentially. Project-epoch ownership prevents stale result delivery and queued jobs for a closed project are cancelled by the scheduler; however, the running closure does not check cancellation between individual files.
+- Scheduler queue bounds limit the number of queued jobs, not the number of paths or total bytes inside one import job. This remains a separate batch-resource hardening gap; no runtime exhaustion was reproduced.
+
+### Validation and state
+- Source review only. No SVG cycle fixture was executed, no stack/OOM behavior was reproduced, and no builds or tests were run.
+- No production code changed in this pass; this entry records a candidate and a bounded mitigation design only.
+- PR #8 remains open and unmerged at the previously verified head. No CI result is inferred from this documentation update.
+
+
+## Correction — nested SVG external-reference cycle assessment (2026-12-25 WIB)
+
+- A closer read of upstream usvg v0.48.1 `Tree::from_data_nested()` shows that it constructs nested options with `resolve_string: Box::new(|_, _| None)`. This deliberately disables external-file image references inside a nested SVG.
+- Therefore the previously described two-file external cycle (A.svg -> B.svg -> A.svg) is **not supported by the reviewed resolver path**: B.svg is parsed as a nested SVG, but its attempt to load A.svg through an external path is rejected by the nested resolver. The earlier candidate `MEDIA-SVG-NESTED-RECURSION-001` is withdrawn as an external-file cycle finding. Do not report that cycle as a vulnerability or active finding.
+- Data-URI resolution is forwarded into nested SVG parsing, so finite nested data-URI SVG payloads can still cause repeated decode/parse work proportional to their nested structure; no self-referential external-file cycle was established. The size/allocation boundary for data URIs remains a valid source-review hardening concern.
+- The confirmed source-level concerns retained from the prior section are: (1) full unbounded read of the top-level SVG/SVGZ source; (2) unbounded SVGZ decompression via upstream `read_to_end()`; (3) full-file reads for external image resources referenced by the top-level SVG; and (4) full data-URI decoding. These remain **resource-boundary hardening gaps, not reproduced vulnerabilities**.
+- Mitigation direction is narrowed accordingly: bounded source/resource reads, bounded SVGZ output, and bounded data-URI decoding. A cycle detector for external nested SVG references is not justified by the reviewed behavior. Keep tests for sibling SVG inclusion and nested data-URI size limits; do not add a cycle regression test for an unsupported external-file cycle.
+- This correction is documentation-only. No production code changed and no tests/builds were run.
+
+
+## Follow-up — FFmpeg imported-playlist protocol boundary (2026-12-25 WIB)
+
+### Source path and input options
+- Re-read src/crates/concat-media/src/probe.rs: probe(path) first resolves SVG through svg::readable(), then calls ffmpeg::format::input(&drawn) directly. No explicit per-input dictionary/options are supplied at this call site.
+- Re-read media decode input sites in src/crates/concat-media/src/decode.rs: the reviewed open sites likewise call ffmpeg::format::input(path) / ffmpeg::format::input(&path) without an explicit protocol whitelist at those call sites.
+- Re-read Android's exact FFmpeg build recipe src/scripts/ffmpeg-mobile.sh: it configures FFmpeg 8.1.4 with static libraries and a set of feature exclusions, but does not pass --disable-protocols, nor a selective --enable-protocol=... allowlist. FFmpeg's official protocol documentation states that supported protocols are enabled by default unless disabled at configure time, and that input protocol_whitelist is the mechanism to restrict protocols. This makes the Android build configuration a meaningful exposure candidate; exact registered protocol list in the resulting app binary has not been enumerated.
+- Windows ships the pinned BtbN FFmpeg 8.1.3-9 LGPL shared archive from scripts/ci/deps.lock. The repo does not contain its configure log or exact protocol list. Do not infer the Windows archive's registered protocols from Android's separately built FFmpeg or from FFmpeg defaults alone.
+- Windows desktop import accepts filesystem paths from drag-and-drop and has a File > Import route with no extension filter. The media probe auto-detects formats via libavformat. A local playlist/container whose contents reference other URLs or local resources is therefore a concrete input class to test. Android's visual picker and audio document picker have narrower declared MIME filters, and provider MIME behavior / playlist reachability remain unverified.
+
+### Security interpretation
+- A user-selected playlist or container can potentially cause libavformat to open nested resources if the selected demuxer supports them and the shipped build registers the necessary protocols. This could include network destinations or additional local files depending on the format and protocol set.
+- No protocol_whitelist is passed at the reviewed probe/decode open sites. No test against a real packaged Concat binary was run, no loopback listener was used, and no private-network request or arbitrary local-file read was reproduced.
+- Candidate: MEDIA-FFMPEG-NESTED-INPUT-PROTOCOL-001 — **UNVERIFIED NESTED-INPUT RESOURCE-ACCESS HARDENING GAP; NOT A CONFIRMED SSRF OR ARBITRARY-FILE-READ VULNERABILITY**.
+- This is separate from the Windows desktop batch-resource finding and the SVG byte/decompression limits.
+- Do not add a blanket file-only allowlist without checking supported local media formats and nested local references. Next validation should enumerate actual protocols/demuxers from the exact Android and Windows shipped builds, then use controlled fixtures and a loopback-only listener to determine whether importing a local playlist triggers nested network access. If the risk is confirmed, apply a narrow per-input policy that retains required local-file workflows and blocks unnecessary network protocols; test all supported playlist/container formats and normal media.
+- Also inspect FFmpeg probing limits (probesize, analyzeduration, stream count, and read timeouts) separately; no explicit hardening options were visible at the reviewed open call sites, but runtime defaults and demuxer-specific behavior have not yet been measured.
+
+### Validation and state
+- Static source review plus official FFmpeg protocol documentation. No runtime reproduction, build, or tests executed.
+- No production code changed in this pass. The candidate is recorded without asserting exploitability.
+
+
+## Follow-up — FFmpeg open-call inventory and scope refinement (2026-12-25 WIB)
+
+- Expanded the source inventory beyond media probing:
+  - probe.rs opens the probed media path through ffmpeg::format::input().
+  - decode.rs has three additional input-open call sites; these are used by decoder paths.
+  - audio.rs opens project clip paths during audio mixing and opens both source video/audio paths during mux.
+  - The reviewed production call sites use the convenience input() API and do not pass a caller-supplied AVOption dictionary or protocol whitelist.
+  - Some audio.rs occurrences open Concat-generated output files in tests; these are not separate user-controlled entry points and should not be counted as additional exposure paths.
+- This confirms the missing explicit protocol policy is shared by multiple input consumers, not just the initial import probe. A malicious local playlist imported into a project may be opened again during decode or audio processing, depending on the selected stream and operation.
+- It does not prove every imported format can trigger nested access: actual demuxer detection, protocol registration in each platform's FFmpeg binary, file-extension/MIME routing, and demuxer-specific nested-resource behavior still need runtime verification.
+- Refined candidate MEDIA-FFMPEG-NESTED-INPUT-PROTOCOL-001 remains **UNVERIFIED NESTED-INPUT RESOURCE-ACCESS HARDENING GAP; NOT A CONFIRMED SSRF OR ARBITRARY-FILE-READ VULNERABILITY**.
+- No production change. No build, tests, or packaged-binary runtime test performed.
+
+
+
+## Follow-up — SVG allocation paths and FFmpeg 8.1.4 probe defaults (2026-12-25 WIB)
+
+### SVG / SVGZ — exact upstream implementation rechecked
+- Re-read Concat's current `src/crates/concat-media/src/svg.rs` and the exact upstream resvg/usvg v0.48.1 source used by the declared `resvg = "0.48"` dependency.
+- Top-level SVG path: `readable()` calls `std::fs::read(path)` after metadata/cache checks, then `Tree::from_data()`. No source-byte ceiling is applied before the full allocation.
+- SVGZ path: usvg v0.48.1's `decompress_svgz()` constructs a `GzDecoder` and calls `read_to_end()` into an expanding `Vec`; there is no decompressed-output ceiling in that function.
+- Referenced image path: upstream default string resolver calls `std::fs::read(&path)` before classifying the image. Concat wraps this resolver with canonical path confinement, but does not bound bytes read for an allowed sibling image.
+- Data URI path: upstream `get_href_data()` calls `decode_to_vec()` before invoking Concat's resolver callback. The resolver extension point receives already-decoded bytes, so Concat's current callback cannot prevent that allocation after the fact.
+- usvg exposes custom data and string resolver callbacks, but its public data callback receives a decoded `Arc<Vec<u8>>`; a strict pre-decode limit may require a controlled parser fork/upstream API change or a pre-scan/restricted parsing layer. Do not claim the current callback alone solves the data-URI allocation.
+- usvg's default features include `svgz`; the `svgz` feature maps to flate2. Disabling that feature and performing a bounded gzip decode in Concat before calling the parser is a plausible route for top-level SVGZ, but must be checked against resvg's feature unification and nested SVG behavior before implementation.
+- The 3840px raster output cap is downstream of source read, XML parse, resource resolution and SVGZ decompression; it does not bound those earlier allocations.
+- Candidate `MEDIA-SVG-SVGZ-UNBOUNDED-INPUT-001` remains **LOCAL INPUT RESOURCE-EXHAUSTION HARDENING GAP; NOT REPRODUCED**. No crafted expansion, OOM, crash, or hang was tested.
+- No arbitrary threshold or production patch selected because the repository has no representative SVG/SVGZ design corpus. Proposed design remains: bounded actual source reads, bounded gzip output, bounded sibling-resource reads, and a pre-decode data-URI ceiling where technically enforceable; preserve supported sibling images and common design-tool files.
+
+### FFmpeg 8.1.4 probing defaults — source-verified, not runtime measured
+- Exact Android build recipe pins FFmpeg 8.1.4 and does not pass `--disable-protocols` or a selective protocol allowlist. It also does not add per-input FFmpeg options in the reviewed build recipe.
+- Exact FFmpeg 8.1.4 `libavformat/options_table.h` declares generic `probesize` default as 5,000,000 bytes and `max_analyze_duration` default as 0 (heuristic).
+- Exact FFmpeg 8.1.4 `libavformat/demux.c` resolves the zero analyze-duration value to 5 seconds for most formats, with larger special cases for FLV (90 seconds per stream) and MPEG/MPEG-TS (7 seconds); subtitle analysis is 30 seconds.
+- These are useful default probe bounds, but they are not a global import deadline, a hard total-I/O cap across every demuxer, or a bound on all later decode/mix work. They do not replace a per-input protocol policy or a bounded batch-import policy.
+- FFmpeg's public `AVFormatContext` documentation says `max_streams` is a caller-set decoding limit. This review did not yet verify the initialized default value used by the exact shipped Android/Windows binaries, so no numeric stream-count limit is asserted here.
+- No explicit `probesize`, `analyzeduration`, `max_streams`, interrupt callback, or protocol whitelist is passed at Concat's reviewed `ffmpeg::format::input()` call sites.
+- Android configuration is source-verified; the actual registered protocol/demuxer list in the packaged app binary remains unknown. Windows uses a pinned BtbN FFmpeg 8.1.3-9 LGPL archive, but the repository does not include its exact configure log/protocol list. Do not extrapolate Android build facts to Windows.
+- Candidate `MEDIA-FFMPEG-NESTED-INPUT-PROTOCOL-001` remains **UNVERIFIED NESTED-INPUT RESOURCE-ACCESS HARDENING GAP; NOT A CONFIRMED SSRF OR ARBITRARY-FILE-READ VULNERABILITY**. No loopback fixture or packaged-binary test has been run.
+
+### Validation and state
+- Source-only review of Concat's PR branch, upstream usvg v0.48.1, and FFmpeg n8.1.4 source.
+- No production code changed. No Rust/Android/Windows build or test was executed. No packaged binary protocol enumeration, loopback test, or resource-exhaustion reproduction was performed.
+- PR #8 remains open and unmerged at the previously verified commit until this checkpoint update is committed; re-fetch PR head and CI state after the write.
+
+
+
+## Follow-up — FFmpeg stream-count defaults and resvg feature/decoder boundary (2026-12-25 WIB)
+
+### FFmpeg 8.1.4 defaults clarified
+- Read the exact upstream FFmpeg n8.1.4 `libavformat/options_table.h`, matching the Android build recipe's FFmpeg version.
+- In addition to the previously recorded 5,000,000-byte `probesize` and zero/heuristic `analyzeduration`, the source declares:
+  - `max_streams = 1000`
+  - `max_probe_packets = 2500`
+  - `indexmem = 1 MiB per stream`
+  - `formatprobesize = PROBE_BUF_MAX` (symbolic compile-time constant; no numeric value asserted in this checkpoint).
+- `avformat_new_stream()` checks `s->nb_streams >= s->max_streams` before adding another stream. Thus the default 1,000-stream cap is a real library guard, not an unlimited stream count. However, 1,000 is a generous ceiling for a consumer editor and can still permit high metadata/allocation cost. Concat does not override it at reviewed input-open call sites.
+- `max_probe_packets` limits packets probed per codec stream, not total packets read by every demuxer or all later decoding. The analyze-duration heuristic is format-specific and is not a hard wall-clock deadline.
+- Security interpretation refined: FFmpeg does have meaningful default probe and stream-count guards. The gap is lack of app-specific tighter limits, cancellation/deadline enforcement and per-import resource budgets—not absence of all FFmpeg bounds. No excessive-stream fixture or resource exhaustion was reproduced. Do not label this a confirmed vulnerability.
+
+### resvg/usvg feature graph and practical SVG mitigation
+- Exact upstream resvg v0.48.1 `Cargo.toml` declares default features `svgz`, `text`, `system-fonts`, `memmap-fonts`, and `raster-images`. Concat's `resvg = "0.48"` dependency does not disable defaults, so SVGZ support is enabled in the dependency graph.
+- usvg v0.48.1's `svgz` feature enables flate2. Its top-level `Tree::from_data()` calls `decompress_svgz()`, whose `GzDecoder::read_to_end()` is unbounded.
+- A plausible bounded top-level SVGZ route is to disable resvg default features selectively while retaining required text/system-font/raster-image features, then perform a Concat-owned gzip decode with a hard output cap and pass only bounded uncompressed SVG bytes to usvg. This is a design candidate only; Cargo feature unification and Slint's other resvg/usvg dependencies must be checked before assuming the feature can actually be disabled in the final graph.
+- Exact usvg v0.48.1 `get_href_data()` calls `data_url::DataUrl::process()` then `decode_to_vec()` before invoking the configured `resolve_data` callback. The public resolver therefore cannot enforce a pre-decode size cap. A strict data-URI allocation ceiling likely requires an upstream parser API change/fork or a safe pre-parser policy; a post-decode callback size check only bounds subsequent processing, not the already incurred allocation.
+- The default external string resolver calls `std::fs::read()` before classifying the resource. Concat's canonical-path wrapper constrains location but does not constrain the read size. Replacing it with a custom bounded file reader is feasible at Concat's resolver boundary, provided it preserves image magic detection and SVG/SVGZ handling.
+- Top-level source read can be bounded directly by reading from an opened file with a byte-limited reader rather than relying only on metadata (which is subject to races). A separate output cap is still required for SVGZ decompression.
+- No patch was made because the repository has no representative SVG/SVGZ corpus and the exact final feature graph (including Slint) has not been resolved. No arbitrary byte thresholds selected.
+
+### Status and validation
+- Static source review only. No build, test, runtime fixture, or packaged binary inspection was performed.
+- No production code changed. FFmpeg stream count default and SVG parser feature behavior are documented as source-verified implementation facts; no exploitation or crash is claimed.
+
+
+## Follow-up — FFmpeg wrapper API and Android quota verification (2026-12-25 WIB)
+
+### FFmpeg wrapper capability — verified; no production change
+- The branch's `src/Cargo.lock` pins `ffmpeg-the-third 6.0.0+ffmpeg-9.0` (registry checksum recorded in the lockfile), not the older 5.x line.
+- The wrapper exposes `format::input_with_dictionary`, which passes an `AVDictionary` to `avformat_open_input`; it also exposes an interrupt-callback input opener. This establishes that a future hardening change can pass selected FFmpeg input options and cancellation/deadline callbacks through the existing Rust wrapper, rather than requiring an immediate wrapper replacement. Docs: https://docs.rs/ffmpeg-the-third/6.0.0+ffmpeg-9.0/ffmpeg_the_third/format/fn.input_with_dictionary.html and https://docs.rs/ffmpeg-the-third/6.0.0+ffmpeg-9.0/ffmpeg_the_third/format/fn.input_with_interrupt.html.
+- Important implementation detail from the wrapper source: `input_with_dictionary` passes the dictionary to `avformat_open_input`, then invokes `avformat_find_stream_info` with a null options pointer. The separate interrupt opener installs the interrupt callback before open and stream-info discovery. Do not assume one API automatically supplies both controls; verify the exact 6.0 wrapper surface/source before designing a combined opener.
+- Concat's reviewed production call sites still use the convenience `ffmpeg::format::input(...)` path; no app-specific protocol whitelist, tighter probe options, or interrupt deadline was found in those reviewed paths.
+- This is a **confirmed hardening opportunity**, not evidence that a remote request, SSRF, arbitrary file read, or resource-exhaustion exploit has been reproduced. No FFmpeg option policy or patch was applied because local playlist/nested-file workflows and supported formats must first be inventoried and tested on the shipped Android and Windows builds.
+
+### Android batch quota — source revalidation
+- Re-fetched `EditorViewModel.withPickedFiles`: it rejects empty selections and more than 50 URIs, tracks cumulative bytes, and passes `minOf(MAX_PICKED_FILE_BYTES, MAX_PICKED_BATCH_BYTES - totalBytes)` to the streaming copy for each subsequent file. The copy rejects a chunk that would exceed the remaining allowance before writing that chunk. The 4 GiB aggregate and 1 GiB per-file ceilings are therefore present in the reviewed source path.
+- The reviewed unit tests cover per-file streaming boundary/partial cleanup and batch cleanup behavior. No dedicated test was identified that drives a multi-file batch across the 4 GiB aggregate boundary through `withPickedFiles`; this remains a test-coverage gap, not evidence the quota is bypassed.
+- The ViewModel path is private and no Android Gradle test/build could be executed in this environment. No test success is claimed.
+
+### PR and validation status
+- PR #8 remains open, unmerged, and mergeable. Its current head is verified as `2a5d2fbe4111dd704871b6b13a6f0fc6a2912d71`.
+- No production code was changed in this follow-up; this checkpoint records source and wrapper-API research only.
+- Rust formatting/Cargo checks, Android Gradle tests/build, Windows tests, runtime protocol fixtures, and CI execution remain unverified. No new vulnerability was reproduced.
+
+
+## Follow-up — Android batch quota and native API trust boundary (2026-12-25 WIB)
+
+- Re-reviewed the Android batch import implementation in `EditorViewModel.kt` and `MediaImport.kt`.
+- Confirmed the Android client rejects more than 50 picked URIs before copying. It maintains a running byte total and passes the remaining aggregate allowance into the streaming copy helper for each next file. The per-file ceiling is the smaller of 1 GiB and the remaining 4 GiB batch allowance.
+- The stream helper checks the actual bytes read before writing a chunk. Provider-reported size metadata is not trusted for enforcement. A final over-limit read can consume at most the fixed 1 MiB buffer before rejection; that excess chunk is not written.
+- Cleanup remains conservative: failures before the native batch request remove copied files; once the native request starts, ambiguous transport/cancellation outcomes preserve copies because the document transaction may have committed without a reply.
+- Re-reviewed `Request::MediaImportBatch` and `Api::import_batch` in `src/crates/concat-api/src/message.rs` and `src/crates/concat-api/src/lib.rs`. The native API independently enforces non-empty batches and a maximum of 50 paths, validates the start time and open project, and probes all files before mutating the document. It does **not** independently enforce a per-file or aggregate byte ceiling.
+- Assessment: **DEFENSE-IN-DEPTH GAP / TRUST-BOUNDARY DEPENDENCY; NOT A DEMONSTRATED REMOTE OR LOCAL EXPLOIT**. The reviewed Android UI path does apply the byte quota before invoking the API. The native request accepts filesystem paths, so any other caller able to invoke this API can bypass the Android copy-layer byte quota. No evidence in this pass establishes an untrusted external caller or a practical exploit path to this request.
+- Follow-up: map all callers and the API transport boundary before adding native file-size limits. If the API is reachable by other local clients, define a consistent byte policy there as well; avoid a second, conflicting threshold without checking desktop/MCP workflows.
+- No production code changed in this follow-up. No tests, Android build, Rust build, or runtime reproduction were executed.
+
+## Current PR and validation status — 2026-12-25 WIB
+
+- PR #8 remains open and unmerged at the latest status check: https://github.com/sabathuza/Concat-Audit-Fork/pull/8
+- Previously recorded checkpoint commit: `2a5d2fbe4111dd704871b6b13a6f0fc6a2912d71`.
+- GitHub Actions lookup for that commit returned no associated `pull_request` workflow runs. This is not a passing CI result.
+- No local build or test result is claimed. Android Gradle tests, Rust tests/fmt/clippy, and Windows runtime checks remain unexecuted.
+
+
+## Scope correction — Android/native API import-size boundary (2026-12-25 WIB)
+
+- Traced the Android bridge end to end: `NativeEngineBridge.call()` invokes the UniFFI `EditorApi.call()` directly in the app process; `concat-mobile/src/api.rs` parses the JSON request and dispatches to `concat_api::Api`. No Android socket listener or remote request path was identified in the reviewed bridge.
+- The desktop JSON-RPC/MCP server is a separate transport. Its callers must authenticate with the server token; the server then dispatches typed API requests. The server's documented purpose is to let local scripts/agents operate the same editor API.
+- `media.importBatch` accepts filesystem paths, which is intentional for desktop and automation workflows. The Android UI separately copies picker content into app-private storage and enforces its own 1 GiB/file and 4 GiB/batch byte budgets before calling the in-process API.
+- **Correction to prior wording:** absence of a universal byte ceiling in `Api::import_batch` is not, by itself, a security vulnerability or a demonstrated defense-in-depth defect. Applying the Android 4 GiB ceiling globally could break legitimate desktop workflows and has no established threat-model basis. Treat the Android copy-layer budget as a client-specific resource policy; revisit a native/global cap only if a defined caller or threat model requires it and professional media compatibility is measured.
+- The Rust API still independently enforces a non-empty batch and a maximum of 50 paths, validates the start time and open session, probes all paths before document mutation, and commits media/placement atomically.
+- Android unit tests cover the streaming helper's exact byte boundary and rejection cleanup, plus failure/cancellation cleanup. They do not directly exercise the ViewModel's multi-file running-total propagation across multiple content URIs. This is a **test-coverage gap**, not evidence that the arithmetic/limit is bypassable: source review shows the remaining allowance is passed to each next stream copy.
+- No patch was made. No exploit or quota bypass was reproduced. No build or test suite was executed in this pass.
+
+
+## Correction — Android native API exposure and batch quota assessment (2026-12-25 WIB)
+
+- Follow-up inspection traced the Android bridge from `NativeEngineBridge.kt` to `src/crates/concat-mobile/src/api.rs`.
+- `EditorApi.call(String)` parses a JSON request and dispatches it to the shared API. The Kotlin bridge constructs this object inside the app process and stores it as a private implementation detail of `NativeEngineBridge`.
+- The inspected Android manifest/bridge paths do not expose this API through an exported Android service, ContentProvider, receiver, Binder interface, or network listener. The JNI functions in `concat-mobile/src/jni.rs` are limited to initialization and native-window acquisition; they do not expose arbitrary API dispatch to other apps.
+- The shared `concat-api` is also used by desktop transports. The optional authenticated JSON-RPC server can dispatch typed API requests, but it is a separate configured transport; the Android app's in-process UniFFI bridge is not that server. The MCP tool catalogue exposes `media_import`, not a dedicated `media_import_batch` tool.
+- Revised assessment: the absence of a second byte ceiling in `Api::import_batch` is **NOT A CONFIRMED ANDROID SECURITY FINDING** on the reviewed call graph. The 4 GiB aggregate ceiling is enforced in the Android picker copy path before the request reaches the in-process native API. A caller able to execute arbitrary code inside the app process is outside the demonstrated external attack surface here.
+- Retain a possible defense-in-depth improvement only if future transports expose batch import to less-trusted callers. Any such policy must account for desktop/MCP workflows and existing support for large media.
+- This correction supersedes the prior checkpoint wording that described the native byte-ceiling omission as a trust-boundary gap without first establishing an external caller.
+- No production code changed. No tests/build/runtime tests were run.
+
+
+## Follow-up — JSON-RPC authentication line-cap boundary (2026-12-25 WIB)
+
+- Reviewed `src/crates/concat-server/src/json.rs`, especially `first_line()`, `MAX_AUTH_LINE`, `MAX_PENDING`, and `AUTH_TIMEOUT`.
+- Found a boundary-check ordering defect: `first_line()` searched for and returned a newline-terminated nonblank line before checking the remaining buffer length against `MAX_AUTH_LINE`. A line that crossed the cap in the same read that delivered its newline could therefore be accepted by the authentication parser.
+- Important impact refinement: the read buffer is fixed at 512 bytes. If an oversized line arrives without its newline in that final chunk, the next loop checks the buffer and drops it. Thus this is a **bounded authentication-line cap bypass of at most one 512-byte read chunk**, not an unbounded-buffer or demonstrated memory-exhaustion vulnerability. No OOM or service crash was reproduced.
+- The authentication line is read before the token is verified. The configured 5-second whole-handshake deadline and 32 pending-connection cap remain in force. The defect affects the optional JSON-RPC server transport, not the Android in-process UniFFI bridge.
+- Patch applied in `src/crates/concat-server/src/json.rs`: check the newline position against `MAX_AUTH_LINE` before splitting/returning the completed line. Added regression test `an_auth_line_over_the_cap_is_dropped_even_when_terminated`, which sends a valid auth JSON object with padding beyond the cap and expects the connection to close.
+- Patch commits:
+  - `58c79a7d163614e040745bcda7251e7f78e21b6f` — initial source fix and regression test.
+  - `c6e3ded3595a77d86e6516a37ff7d6e45cce6bc8` — corrected test newline to send a real line terminator.
+- Verification: GitHub commit metadata/diff was fetched for both commits. The source now writes an actual newline in the test. **The Rust test has not been executed**, and no build/fmt/clippy result is claimed.
+- Classification: **LOW-SEVERITY INPUT-LIMIT ENFORCEMENT BUG; FIXED IN SOURCE, NOT TEST-VERIFIED**. This is not evidence of arbitrary unauthenticated code execution or a confirmed major DoS.

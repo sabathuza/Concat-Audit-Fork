@@ -2294,3 +2294,10 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 6. Audit Windows-only local server binding, auth, filesystem-root restrictions and process lifecycle.
 
 No application source code was modified in this session. Only this audit checkpoint was updated. Audit remains ongoing; no complete safety certification or confirmed remote exploit is claimed.
+
+
+### Project deletion API surface — follow-up
+- Inspected the complete project-operation section of branch `src/crates/concat-api/src/message.rs` (blob `bd592efebc803254eb02274f81d05949bbaec217`): it exposes `project.create`, `project.open`, `project.close`, `project.list`, and `project.save`; no `project.delete` request variant was found.
+- This establishes only that the reviewed native JSON-RPC API has no dedicated project-delete operation. It does not prove that the Android UI, desktop UI, file manager, or another filesystem helper cannot delete project directories. `project.close` is a session operation and must not be interpreted as deleting the project.
+- `ConcatApplication.kt` on current `main` (blob `9d6c2fdc47ec40041d6054243407a29fdf63bad9`) confirms project roots are created under `getExternalFilesDir(null)/Concat` when available, otherwise `filesDir/Concat`, while picked originals are copied under `filesDir/media`. These are separate locations; the reviewed backup exclusions cover only `filesDir/media/`.
+- Status: project-directory deletion and orphaned imported-media lifecycle remain unresolved pending UI/file-helper call-site review and runtime observation.

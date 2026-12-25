@@ -2667,3 +2667,22 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 - PR #8 remains open, unmerged, and mergeable. Its current head is verified as `2a5d2fbe4111dd704871b6b13a6f0fc6a2912d71`.
 - No production code was changed in this follow-up; this checkpoint records source and wrapper-API research only.
 - Rust formatting/Cargo checks, Android Gradle tests/build, Windows tests, runtime protocol fixtures, and CI execution remain unverified. No new vulnerability was reproduced.
+
+
+## Follow-up — Android batch quota and native API trust boundary (2026-12-25 WIB)
+
+- Re-reviewed the Android batch import implementation in `EditorViewModel.kt` and `MediaImport.kt`.
+- Confirmed the Android client rejects more than 50 picked URIs before copying. It maintains a running byte total and passes the remaining aggregate allowance into the streaming copy helper for each next file. The per-file ceiling is the smaller of 1 GiB and the remaining 4 GiB batch allowance.
+- The stream helper checks the actual bytes read before writing a chunk. Provider-reported size metadata is not trusted for enforcement. A final over-limit read can consume at most the fixed 1 MiB buffer before rejection; that excess chunk is not written.
+- Cleanup remains conservative: failures before the native batch request remove copied files; once the native request starts, ambiguous transport/cancellation outcomes preserve copies because the document transaction may have committed without a reply.
+- Re-reviewed `Request::MediaImportBatch` and `Api::import_batch` in `src/crates/concat-api/src/message.rs` and `src/crates/concat-api/src/lib.rs`. The native API independently enforces non-empty batches and a maximum of 50 paths, validates the start time and open project, and probes all files before mutating the document. It does **not** independently enforce a per-file or aggregate byte ceiling.
+- Assessment: **DEFENSE-IN-DEPTH GAP / TRUST-BOUNDARY DEPENDENCY; NOT A DEMONSTRATED REMOTE OR LOCAL EXPLOIT**. The reviewed Android UI path does apply the byte quota before invoking the API. The native request accepts filesystem paths, so any other caller able to invoke this API can bypass the Android copy-layer byte quota. No evidence in this pass establishes an untrusted external caller or a practical exploit path to this request.
+- Follow-up: map all callers and the API transport boundary before adding native file-size limits. If the API is reachable by other local clients, define a consistent byte policy there as well; avoid a second, conflicting threshold without checking desktop/MCP workflows.
+- No production code changed in this follow-up. No tests, Android build, Rust build, or runtime reproduction were executed.
+
+## Current PR and validation status — 2026-12-25 WIB
+
+- PR #8 remains open and unmerged at the latest status check: https://github.com/sabathuza/Concat-Audit-Fork/pull/8
+- Previously recorded checkpoint commit: `2a5d2fbe4111dd704871b6b13a6f0fc6a2912d71`.
+- GitHub Actions lookup for that commit returned no associated `pull_request` workflow runs. This is not a passing CI result.
+- No local build or test result is claimed. Android Gradle tests, Rust tests/fmt/clippy, and Windows runtime checks remain unexecuted.

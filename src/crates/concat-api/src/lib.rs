@@ -3169,10 +3169,10 @@ mod tests {
             )
             .expect("overlay placement");
         assert!(placed.can_undo);
-        let clips = clips(&api, &path);
-        assert_eq!(clips.len(), 2);
-        assert_ne!(clips[0].1.lane, clips[1].1.lane);
-        assert_eq!(secs(clips[0].1.start), secs(clips[1].1.start));
+        let placed_clips = clips(&api, &path);
+        assert_eq!(placed_clips.len(), 2);
+        assert_ne!(placed_clips[0].1.lane, placed_clips[1].1.lane);
+        assert_eq!(secs(placed_clips[0].1.start), secs(placed_clips[1].1.start));
         assert_eq!(doc(&api, &path).tables().media.iter().count(), 2);
 
         let undone = view(ok(api.dispatch(Request::EditUndo { path: path.clone() })));

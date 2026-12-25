@@ -2272,3 +2272,20 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 - Verified source/test changes by re-fetching both files from the PR branch. The two GitHub file updates produced commits `a70a4547a6cb48f943e83e554f070621361586c6` and `6935f6b4aa53b8669598e31aa3596f23753a5698`; current PR head observed as `6935f6b4aa53b8669598e31aa3596f23753a5698`.
 - **Still not fixed:** multi-file imports remain sequential and can partially mutate the project if a later file fails; overlay import can leave earlier tracks/clips. No aggregate batch quota or application-level audio item cap has been added. A proper engine-level transaction and placement rollback still need implementation.
 - **Validation:** tests are added but not run. No Gradle build, Android emulator test, Windows test, or CI pass is claimed. PR #8 remains open and unmerged; GitHub's latest metadata response reports `mergeable=false`, which must be rechecked rather than interpreted as a confirmed conflict.
+
+
+## Android multi-file import transaction — 2026-12-25 WIB
+
+- Added document command `ImportMediaAndPlace` in `src/crates/concat-doc/src/commands/mod.rs`. It adds all already-probed media and creates the selected sequence/overlay clips in the same document draft. If placement fails, the draft is dropped; no partial media or clips are committed. A successful batch is one history/undo step.
+- Added API request `media.importBatch` in `src/crates/concat-api/src/message.rs` and dispatch/implementation in `src/crates/concat-api/src/lib.rs`. The API validates 1..=50 paths and the start time, confirms the target project is open, probes every path first, then submits one `ImportMediaAndPlace` command.
+- Added placement modes:
+  - `sequence`: selected files are placed end-to-end starting at the supplied time.
+  - `overlay`: each file gets a newly-created top lane and is placed at the same start time, preserving the prior Android overlay behavior.
+- Android API wrapper: `android-native/app/src/main/java/app/concat/editor/api/ConcatApi.kt`.
+- Android ViewModel: `EditorViewModel.import` and `importOverlay` now copy the complete selection, then make one API request instead of importing each file and placing clips in separate edits.
+- Android batch copy guardrails: at most 50 files and 4 GiB total per batch; the existing 1 GiB per-file streaming ceiling remains. If copying fails or the batch limit is exceeded before the API call, all newly copied files are cleaned.
+- Adoption cleanup is conservative: copied files are removed only after an explicit `ApiException` rejection. Cancellation, transport errors, and response-decoding errors preserve the files because the native transaction may already have committed even if the caller did not receive a usable result. This can leave orphan files after an ambiguous failure, but avoids dangling project references.
+- Added Rust regression tests in `src/crates/concat-api/src/lib.rs` for request parsing, one-step sequence import/undo, overlay lanes/undo, refused placement rollback, and invalid-batch rejection without project mutation.
+- Added Android helper tests in `MediaImportTest.kt` for batch cleanup on explicit API rejection, preservation on cancellation, and preservation on ambiguous transport failure.
+- **Validation not yet run:** no local checkout/build environment is available in this session; GitHub Actions returned no workflow runs for the latest observed PR head. Rust formatting, cargo tests/clippy, Android Gradle tests/build, and runtime Android import/undo/cancellation tests remain pending.
+- **Current branch/PR:** `security/android-import-size-limit`, PR #8 remains open and unmerged. Latest verified head before this checkpoint update: `9ff9b9db8136f5cb4176b222c271d8521b437ce4`. GitHub metadata currently reports `mergeable=false`; this is recorded as metadata only and is not being labeled a confirmed conflict.

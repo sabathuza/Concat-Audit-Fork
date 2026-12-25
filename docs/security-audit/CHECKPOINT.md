@@ -2686,3 +2686,14 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 - Previously recorded checkpoint commit: `2a5d2fbe4111dd704871b6b13a6f0fc6a2912d71`.
 - GitHub Actions lookup for that commit returned no associated `pull_request` workflow runs. This is not a passing CI result.
 - No local build or test result is claimed. Android Gradle tests, Rust tests/fmt/clippy, and Windows runtime checks remain unexecuted.
+
+
+## Scope correction — Android/native API import-size boundary (2026-12-25 WIB)
+
+- Traced the Android bridge end to end: `NativeEngineBridge.call()` invokes the UniFFI `EditorApi.call()` directly in the app process; `concat-mobile/src/api.rs` parses the JSON request and dispatches to `concat_api::Api`. No Android socket listener or remote request path was identified in the reviewed bridge.
+- The desktop JSON-RPC/MCP server is a separate transport. Its callers must authenticate with the server token; the server then dispatches typed API requests. The server's documented purpose is to let local scripts/agents operate the same editor API.
+- `media.importBatch` accepts filesystem paths, which is intentional for desktop and automation workflows. The Android UI separately copies picker content into app-private storage and enforces its own 1 GiB/file and 4 GiB/batch byte budgets before calling the in-process API.
+- **Correction to prior wording:** absence of a universal byte ceiling in `Api::import_batch` is not, by itself, a security vulnerability or a demonstrated defense-in-depth defect. Applying the Android 4 GiB ceiling globally could break legitimate desktop workflows and has no established threat-model basis. Treat the Android copy-layer budget as a client-specific resource policy; revisit a native/global cap only if a defined caller or threat model requires it and professional media compatibility is measured.
+- The Rust API still independently enforces a non-empty batch and a maximum of 50 paths, validates the start time and open session, probes all paths before document mutation, and commits media/placement atomically.
+- Android unit tests cover the streaming helper's exact byte boundary and rejection cleanup, plus failure/cancellation cleanup. They do not directly exercise the ViewModel's multi-file running-total propagation across multiple content URIs. This is a **test-coverage gap**, not evidence that the arithmetic/limit is bypassable: source review shows the remaining allowance is passed to each next stream copy.
+- No patch was made. No exploit or quota bypass was reproduced. No build or test suite was executed in this pass.

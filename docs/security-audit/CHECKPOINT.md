@@ -2319,3 +2319,14 @@ This follow-up inspects the current fork's checked-out `main` source. It is not 
 - Fix commit: https://github.com/sabathuza/Concat-Audit-Fork/commit/d26e587b04b09498a53be1a1c6c2086a4cde5a15.
 - Combined with the preceding aggregate-quota streaming fix (16a90684b02267c426e0438d1b344d479f78f273), this is source review only. Rust formatting, cargo check/test/clippy, Kotlin/Gradle test/build, and device runtime tests remain unexecuted.
 - GitHub Actions returned no pull_request workflow run for the fix commit. Do not claim CI passed. PR #8 remains open and unmerged.
+
+
+## Android batch-import and Windows validation-path review — 2026-12-25 WIB
+
+- Re-read the complete Android streaming copy helper, ViewModel batch orchestration, Rust API batch handler, document command and clip-placement helper, SVG resolver, backup rules, and Android regression tests from the current branch.
+- Confirmed the sequence placement guard is meaningful: add_clips_in_sequence returns an empty selection when the combined duration cannot be represented, and ImportMediaAndPlace rejects that draft so media and clips do not commit. The overlay branch creates a separate top lane for each clip and commits as one document edit.
+- Confirmed Android enforces both the 1 GiB per-file ceiling and 4 GiB aggregate ceiling in the streaming copy path; the streaming helper rejects over-limit chunks and removes partial files. Batch cleanup preserves files when the native outcome is ambiguous, avoiding document references to deleted media.
+- Reviewed backup configuration: filesDir/media/ is excluded from legacy cloud backup, Android 12+ cloud backup, and device transfer; other file-domain data remains eligible. Manifest merging and device runtime behavior still need validation.
+- Reviewed .github/workflows/ci.yml: pull requests are configured to trigger CI; engine jobs include Linux and Windows 2022/2025 coverage. The workflow does not build/test the Android Gradle app. The Windows symlink-escape test is present under cfg(windows) and is intended to run on the Windows engine job, but no successful run for this PR head has been observed.
+- No further definite source-level defect was confirmed in this pass. This is not a build/test result: Rust formatting, Cargo tests/clippy, Windows tests, Android Gradle tests/build, and device runtime tests remain unexecuted.
+- PR #8 remains open and unmerged. Do not merge based on source review alone.
